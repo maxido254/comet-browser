@@ -57,7 +57,7 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -e
-          sed -i 's|repositories { google(); mavenCentral() }|repositories { google(); mavenCentral(); maven { url = uri("https://dl.frostwire.com/maven") } }|' settings.gradle.kts
+          sed -i 's|repositories { google(); mavenCentral() }|repositories { google(); mavenCentral(); maven { url = uri("https://dl.frostwire.com/maven"); isAllowInsecureProtocol = true } }|' settings.gradle.kts
           sed -i 's/1\.2\.19\.0/2.0.13.6/g' app/build.gradle.kts
           echo "android.suppressUnsupportedCompileSdk=35" >> gradle.properties
           grep -n frostwire settings.gradle.kts
