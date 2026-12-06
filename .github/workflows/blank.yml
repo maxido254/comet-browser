@@ -82,6 +82,15 @@ jobs:
           sed -i 's/session\.fetchMagnet(source, 90, saveDir)/session.fetchMagnet(source, 90, false)/' "$F"
           grep -n fetchMagnet "$F"
 
+      - name: Fix Kotlin name clash (setDesktop)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -e
+          D=app/src/main/java/com/xdm/app
+          sed -i 's/fun setDesktop(on: Boolean)/fun useDesktopSite(on: Boolean)/' "$D/browser/BrowserTab.kt"
+          sed -i 's/tab\.setDesktop(/tab.useDesktopSite(/' "$D/MainActivity.kt"
+          grep -rn "useDesktopSite\|setDesktop" "$D"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -120,4 +129,69 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          tail -
+          tail -n 60 "$GITHUB_WORKSPACE/clean.log"
+          exit $CODE
+
+      - name: Check package name and rename APK
+        run: |
+          set -e
+          cd "$PROJECT_DIR/app/build/outputs/apk/debug"
+          APK=$(ls *.apk | head -n 1)
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -n 1)
+          if [ -n "$AAPT" ]; then
+            PKG=$("$AAPT" dump packagename "$APK")
+            echo "Package name in APK: $PKG"
+            [ "$PKG" = "com.comet" ] || { echo "::error::Package is $PKG, expected com.comet"; exit 1; }
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$APK" "$GITHUB_WORKSPACE/out/com.comet-${{ github.run_number }}.apk"
+
+      - name: Upload APK
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: com.comet-apk
+          path: out/*.apk
+          if-no-files-found: warn
+
+      - name: Upload build reports if the build failed
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            clean.log
+            ${{ env.PROJECT_DIR }}/app/build/reports
+          if-no-files-found: ignore
+
+      - name: Publish release with the APK
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: Comet build ${{ github.run_number }} (com.comet)
+          files: out/*.apk
+
+      # Optional: run manually and tick "extract_to_repo" to put the source files in the repo.
+      # The .github folder is skipped because GitHub does not let this workflow edit workflows.
+      - name: Save unzipped files into the repo
+        if: github.event_name == 'workflow_dispatch' && inputs.extract_to_repo
+        run: |
+          set -e
+          shopt -s dotglob
+          for item in "$PROJECT_DIR"/*; do
+            name=$(basename "$item")
+            [ "$name" = ".github" ] && continue
+            [ "$name" = "build" ] && continue
+            [ "$name" = ".gradle" ] && continue
+            rm -rf "./$name"
+            cp -r "$item" "./$name"
+          done
+          rm -rf app/build
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A -- . ':!_src' ':!out'
+          git diff --cached --quiet && echo "Nothing new to save" && exit 0
+          git commit -m "Unzip project files"
+          git push
