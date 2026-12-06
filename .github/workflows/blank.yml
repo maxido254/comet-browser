@@ -84,7 +84,21 @@ jobs:
 
       - name: Build debug APK
         working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle :app:assembleDebug --stacktrace --no-daemon
+        run: |
+          set +e
+          gradle :app:assembleDebug --no-daemon --console=plain > "$GITHUB_WORKSPACE/build.log" 2>&1
+          CODE=$?
+          grep -v '^[[:space:]]*at ' "$GITHUB_WORKSPACE/build.log" > "$GITHUB_WORKSPACE/clean.log"
+          {
+            echo "### Build result: exit code $CODE"
+            if [ "$CODE" != "0" ]; then
+              echo '```'
+              grep -E -B1 -A12 'What went wrong|^e: ' "$GITHUB_WORKSPACE/clean.log" | head -90
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          tail -n 60 "$GITHUB_WORKSPACE/clean.log"
+          exit $CODE
 
       - name: Check package name and rename APK
         run: |
@@ -112,7 +126,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-reports
-          path: ${{ env.PROJECT_DIR }}/app/build/reports
+          path: |
+            clean.log
+            ${{ env.PROJECT_DIR }}/app/build/reports
           if-no-files-found: ignore
 
       - name: Publish release with the APK
@@ -141,7 +157,7 @@ jobs:
           rm -rf app/build
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -A -- . ':!_src' ':!out'
+          git add -A -- . ':!_src' ':!out' ':!build.log' ':!clean.log'
           git diff --cached --quiet && echo "Nothing new to save" && exit 0
           git commit -m "Unzip project files"
           git push
