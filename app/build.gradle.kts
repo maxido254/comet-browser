@@ -9,17 +9,17 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.maxx.downloadmanager"
+        applicationId = "com.comet.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -41,6 +41,10 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
+
+    // Per-tab profiles, used to keep incognito tabs' cookies and storage separate.
+    implementation("androidx.webkit:webkit:1.12.1")
 
     // Torrent engine (libtorrent). Verify current versions on Maven Central.
     implementation("com.frostwire:jlibtorrent:1.2.19.0")
