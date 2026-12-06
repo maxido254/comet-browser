@@ -4,5 +4,5 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "maxx-download-manager"
+rootProject.name = "comet"
 include(":app")
