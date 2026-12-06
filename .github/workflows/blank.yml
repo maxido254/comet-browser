@@ -104,7 +104,11 @@ jobs:
             echo "### Build result: exit code $CODE"
             if [ "$CODE" != "0" ]; then
               echo '```'
-              grep -E -B1 -A12 'What went wrong|^e: ' "$GITHUB_WORKSPACE/clean.log" | head -90
+              if grep -q '^e: ' "$GITHUB_WORKSPACE/clean.log"; then
+                grep '^e: ' "$GITHUB_WORKSPACE/clean.log" | sed -e 's#file://[^ ]*/com/xdm/app/##' -e 's#^e: ##' | sort -u | fold -s -w 58 | head -120
+              else
+                grep -E -A12 'What went wrong' "$GITHUB_WORKSPACE/clean.log" | fold -s -w 58 | head -60
+              fi
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
