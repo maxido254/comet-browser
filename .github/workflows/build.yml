@@ -87,6 +87,7 @@ jobs:
           cp "$APK" "out/Comet-${{ github.run_number }}.apk"
 
       - name: Upload APK
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Comet-apk
