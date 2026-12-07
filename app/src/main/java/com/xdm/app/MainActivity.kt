@@ -1,6 +1,16 @@
 package com.xdm.app
 
 import android.Manifest
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.xdm.app.ai.AiChat
+import com.xdm.app.browser.Suggest
+import com.xdm.app.ui.*
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -51,6 +61,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.xdm.app.browser.AdBlocker
 import com.xdm.app.browser.BrowserHost
 import com.xdm.app.browser.BrowserTab
+import com.xdm.app.browser.DownloadRequest
 import com.xdm.app.browser.Suggest
 import java.text.DateFormat
 import java.util.Date
@@ -66,10 +77,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        enableEdgeToEdge()
+        val ask = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT < 29) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
-        val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Comet")
+        if (ask.isNotEmpty()) requestPermissions(ask.toTypedArray(), 1)
+        val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Comet")
         Settings.init(this)
         AdBlocker.init(this)
         Library.init(this)
@@ -77,8 +91,8 @@ class MainActivity : ComponentActivity() {
         host = BrowserHost(this)
         if (savedInstanceState == null) host.handleIntent(intent)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface {
+            CometTheme(incognito = host.current.incognito) {
+                Surface(color = MaterialTheme.colorScheme.background) {
                     var splash by rememberSaveable { mutableStateOf(true) }
                     if (splash) Splash { splash = false } else App(host) { finish() }
                 }
@@ -97,7 +111,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page { BROWSER, TABS, DOWNLOADS, BOOKMARKS, HISTORY, SETTINGS, ABOUT }
+private enum class Page { BROWSER, TABS, DOWNLOADS, LIBRARY, AI, SETTINGS, ABOUT }
 
 // ---- splash ------------------------------------------------------------------------------
 
@@ -133,6 +147,8 @@ private fun Splash(onDone: () -> Unit) {
 private fun App(host: BrowserHost, exit: () -> Unit) {
     var page by remember { mutableStateOf(Page.BROWSER) }
     var finding by remember { mutableStateOf(false) }
+    var libraryTab by remember { mutableIntStateOf(0) }
+    var autoPick by remember { mutableStateOf(false) }
     val tab = host.current
     val activity = LocalContext.current as ComponentActivity
 
@@ -141,7 +157,38 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
         if (tab.incognito) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
+    // Light icons on the status bar while the dark purple incognito look is showing.
+    LaunchedEffect(tab.incognito) {
+        val clear = android.graphics.Color.TRANSPARENT
+        if (tab.incognito) {
+            activity.enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(clear),
+                navigationBarStyle = SystemBarStyle.dark(clear),
+            )
+        } else {
+            activity.enableEdgeToEdge()
+        }
+    }
     LaunchedEffect(tab) { finding = false }
+
+    fun openAi(pick: Boolean = false) {
+        autoPick = pick
+        page = Page.AI
+    }
+
+    fun ask(text: String) {
+        if (Settings.aiReady() && text.isNotBlank()) AiChat.send(text, null) else AiChat.draft = text
+        openAi()
+    }
+
+    fun summarize() {
+        tab.readPage { text ->
+            AiChat.newChat()
+            AiChat.attachPage(tab.title, tab.url, text)
+            if (Settings.aiReady()) AiChat.send("Summarize this page in a few short points.", null)
+            openAi()
+        }
+    }
 
     BackHandler {
         when {
@@ -161,31 +208,23 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
                 onFinding = { finding = it },
                 onTabs = { page = Page.TABS },
                 onDownloads = { page = Page.DOWNLOADS },
-                onBookmarks = { page = Page.BOOKMARKS },
-                onHistory = { page = Page.HISTORY },
+                onLibrary = { t -> libraryTab = t; page = Page.LIBRARY },
                 onSettings = { page = Page.SETTINGS },
                 onAbout = { page = Page.ABOUT },
+                onAi = { pick -> openAi(pick) },
+                onAsk = { ask(it) },
+                onSummarize = { summarize() },
             )
             Page.TABS -> TabsPage(host) { page = Page.BROWSER }
             Page.DOWNLOADS -> DownloadsPage { page = Page.BROWSER }
-            Page.BOOKMARKS -> LibraryPage(
-                title = "Bookmarks",
-                entries = Library.bookmarks,
-                emptyText = "No bookmarks yet. Open the ⋮ menu on a page and choose Add bookmark.",
-                actionLabel = "Remove",
-                onAction = { Library.removeBookmark(it) },
-                clearAll = null,
+            Page.LIBRARY -> LibraryPage(
+                initialTab = libraryTab,
                 onOpen = { host.go(it); page = Page.BROWSER },
                 onBack = { page = Page.BROWSER },
             )
-            Page.HISTORY -> LibraryPage(
-                title = "History",
-                entries = Library.history,
-                emptyText = "Nothing here yet. Pages you visit in normal tabs show up here.",
-                actionLabel = "Delete",
-                onAction = { Library.removeHistory(it) },
-                clearAll = { Library.clearHistory() },
-                onOpen = { host.go(it); page = Page.BROWSER },
+            Page.AI -> AiPage(
+                autoPick = autoPick,
+                onPickConsumed = { autoPick = false },
                 onBack = { page = Page.BROWSER },
             )
             Page.SETTINGS -> SettingsPage(host) { page = Page.BROWSER }
@@ -199,6 +238,15 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
 
 // ---- browser -----------------------------------------------------------------------------
 
+private fun localSuggestions(q: String, incognito: Boolean): List<Suggestion> {
+    val ql = q.lowercase()
+    fun hit(e: Library.Entry) = e.title.lowercase().contains(ql) || e.url.lowercase().contains(ql)
+    val b = Library.bookmarks.filter { hit(it) }.take(2).map { Suggestion(it.title, it.url, SugKind.BOOKMARK) }
+    val h = if (incognito) emptyList()
+    else Library.history.filter { hit(it) }.take(3).map { Suggestion(it.title, it.url, SugKind.HISTORY) }
+    return (b + h).distinctBy { it.url }.take(4)
+}
+
 @Composable
 private fun BrowserPage(
     host: BrowserHost,
@@ -207,152 +255,188 @@ private fun BrowserPage(
     onFinding: (Boolean) -> Unit,
     onTabs: () -> Unit,
     onDownloads: () -> Unit,
-    onBookmarks: () -> Unit,
-    onHistory: () -> Unit,
+    onLibrary: (Int) -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
+    onAi: (Boolean) -> Unit,
+    onAsk: (String) -> Unit,
+    onSummarize: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
-    var text by remember { mutableStateOf("") }
+    var field by remember { mutableStateOf(TextFieldValue("")) }
     var editing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var suggestions by remember { mutableStateOf(emptyList<Suggestion>()) }
     val downloads by DownloadHub.items.collectAsState()
     val active = downloads.count { it.state == DownloadHub.State.RUNNING || it.state == DownloadHub.State.QUEUED }
-    val shown = if (editing) text else if (tab.isStart) "" else tab.url
     val bookmarked = !tab.isStart && Library.isBookmarked(tab.url)
+    val isShortcut = !tab.isStart && Library.isShortcut(tab.url)
     val adsAllowedHere = AdBlocker.siteAllow.any { tab.siteHost?.endsWith(it) == true }
+    val display = if (tab.isStart) "" else (tab.siteHost?.removePrefix("www.") ?: tab.url)
+    val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showSuggestions = editing && field.text.isNotBlank() && !field.text.contains("://")
 
-    LaunchedEffect(text, editing) {
-        if (!editing || text.length < 2 || tab.incognito || !Settings.suggestionsOn() ||
-            text.contains("://") || text.startsWith("magnet:", true)
-        ) {
+    LaunchedEffect(field.text, editing) {
+        val q = field.text.trim()
+        if (!editing || q.isEmpty() || q.contains("://")) {
             suggestions = emptyList()
-        } else {
+            return@LaunchedEffect
+        }
+        val local = localSuggestions(q, tab.incognito)
+        suggestions = local
+        if (q.length >= 2 && !tab.incognito && Settings.suggestionsOn() && !q.startsWith("magnet:", true)) {
             delay(250)
-            suggestions = Suggest.fetch(text)
+            val remote = Suggest.fetch(q).map { Suggestion(it, it, SugKind.SEARCH) }
+            suggestions = local + remote.filter { r -> local.none { it.text.equals(r.text, true) } }
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        if (tab.incognito) {
-            Text(
-                if (tab.isolated) "Incognito" else "Incognito (history only)",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFB69CFF),
-                modifier = Modifier.padding(start = 16.dp, top = 4.dp),
-            )
-        }
-        OutlinedTextField(
-            value = shown,
-            onValueChange = { text = it; editing = true },
-            singleLine = true,
-            placeholder = { Text("Search or enter address") },
-            shape = RoundedCornerShape(26.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, keyboardType = KeyboardType.Uri),
-            keyboardActions = KeyboardActions(onGo = {
-                host.go(text); editing = false; focus.clearFocus()
-            }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .onFocusChanged { f ->
-                    if (f.isFocused && !editing) {
-                        text = if (tab.isStart) "" else tab.url
+    fun shortcutTitle(): String =
+        (tab.siteHost?.removePrefix("www.")?.substringBefore('.') ?: tab.title)
+            .replaceFirstChar { it.uppercase() }
+
+    val actions = MenuActions(
+        back = { tab.web.goBack() },
+        forward = { tab.web.goForward() },
+        reload = { tab.reloadOrStop() },
+        bookmark = { Library.toggleBookmark(tab.title, tab.url) },
+        share = { host.shareCurrent() },
+        askAi = { onAi(false) },
+        summarize = onSummarize,
+        newTab = { host.newTab() },
+        newIncognito = { host.newTab(incognito = true) },
+        downloads = onDownloads,
+        history = { onLibrary(1) },
+        find = { onFinding(true) },
+        shortcut = { Library.toggleShortcut(shortcutTitle(), tab.url) },
+        desktop = { tab.useDesktopSite(!tab.desktop) },
+        adBlock = {
+            Settings.adBlock = !Settings.adBlock
+            Settings.save()
+            if (!tab.isStart) tab.web.reload()
+        },
+        allowSite = {
+            AdBlocker.toggleSite(tab.siteHost)
+            tab.web.reload()
+        },
+        clearData = { host.clearData() },
+        settings = onSettings,
+        about = onAbout,
+    )
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(cs.background).statusBarsPadding().imePadding()) {
+            AddressBar(
+                field = field,
+                onField = { if (editing) field = it },
+                editing = editing,
+                display = display,
+                onFocus = { focused ->
+                    if (focused && !editing) {
+                        val full = if (tab.isStart) "" else tab.url
+                        field = TextFieldValue(full, TextRange(0, full.length))
                         editing = true
-                    } else if (!f.isFocused) {
+                    } else if (!focused) {
                         editing = false
                     }
                 },
-        )
-        if (tab.progress < 100) {
-            LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth())
-        } else {
-            Spacer(Modifier.height(4.dp))
-        }
-
-        if (editing && suggestions.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                suggestions.take(6).forEach { s ->
-                    TextButton(
-                        onClick = { host.go(s); editing = false; focus.clearFocus(); suggestions = emptyList() },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth())
-                    }
-                }
+                onGo = {
+                    host.go(field.text)
+                    editing = false
+                    focus.clearFocus()
+                },
+                tabCount = host.tabs.size,
+                onTabs = onTabs,
+            )
+            if (tab.progress < 100) {
+                LinearProgressIndicator(
+                    progress = { tab.progress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                )
+            } else {
+                Spacer(Modifier.height(2.dp))
             }
-        }
 
-        if (finding) FindBar(tab) { tab.endFind(); onFinding(false) }
+            if (finding) FindBar(tab) { tab.endFind(); onFinding(false) }
 
-        Box(Modifier.weight(1f)) { WebHost(tab) }
-
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarButton("‹", enabled = tab.canGoBack) { tab.web.goBack() }
-            BarButton("›", enabled = tab.canGoForward) { tab.web.goForward() }
-            BarButton(if (tab.progress < 100) "✕" else "↻") { tab.reloadOrStop() }
-            BarButton("${host.tabs.size}", onClick = onTabs)
-            BarButton(if (active > 0) "↓$active" else "↓", onClick = onDownloads)
             Box(Modifier.weight(1f)) {
-                TextButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("⋮", fontSize = 22.sp)
+                WebHost(tab)
+                if (tab.isStart) {
+                    HomePage(
+                        incognito = tab.incognito,
+                        isolated = tab.isolated,
+                        onSearch = { host.go(it) },
+                        onAsk = onAsk,
+                        onAskPhoto = { onAi(true) },
+                        onOpen = { host.go(it) },
+                    )
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("${tab.blocked} blocked on this page") },
-                        onClick = {},
-                        enabled = false,
-                    )
-                    DropdownMenuItem(text = { Text("New tab") }, onClick = { menu = false; host.newTab() })
-                    DropdownMenuItem(
-                        text = { Text("New incognito tab") },
-                        onClick = { menu = false; host.newTab(incognito = true) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Find in page") },
-                        enabled = !tab.isStart,
-                        onClick = { menu = false; onFinding(true) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (bookmarked) "Remove bookmark" else "Add bookmark") },
-                        enabled = !tab.isStart,
-                        onClick = { menu = false; Library.toggleBookmark(tab.title, tab.url) },
-                    )
-                    DropdownMenuItem(text = { Text("Bookmarks") }, onClick = { menu = false; onBookmarks() })
-                    DropdownMenuItem(text = { Text("History") }, onClick = { menu = false; onHistory() })
-                    DropdownMenuItem(
-                        text = { Text((if (tab.desktop) "✓ " else "") + "Desktop site") },
-                        onClick = { menu = false; tab.useDesktopSite(!tab.desktop) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text((if (Settings.adBlock) "✓ " else "") + "Block ads and trackers") },
-                        onClick = {
-                            menu = false
-                            Settings.adBlock = !Settings.adBlock
-                            Settings.save()
-                            if (!tab.isStart) tab.web.reload()
+                if (showSuggestions) {
+                    SuggestionList(
+                        items = suggestions,
+                        askText = field.text.trim(),
+                        onAsk = {
+                            val q = field.text.trim()
+                            editing = false
+                            focus.clearFocus()
+                            onAsk(q)
+                        },
+                        onPick = { s ->
+                            host.go(s.url)
+                            editing = false
+                            focus.clearFocus()
+                            suggestions = emptyList()
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text(if (adsAllowedHere) "✓ Ads allowed on this site" else "Allow ads on this site") },
-                        enabled = !tab.isStart && Settings.adBlock,
-                        onClick = {
-                            menu = false
-                            AdBlocker.toggleSite(tab.siteHost)
-                            tab.web.reload()
-                        },
-                    )
-                    DropdownMenuItem(text = { Text("Share link") }, onClick = { menu = false; host.shareCurrent() })
-                    DropdownMenuItem(text = { Text("Clear browsing data") }, onClick = { menu = false; host.clearData() })
-                    DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
-                    DropdownMenuItem(text = { Text("About Comet") }, onClick = { menu = false; onAbout() })
                 }
             }
+
+            if (!imeUp) {
+                VideoDock(tab) { v ->
+                    host.onDownload(
+                        DownloadRequest(v.url, tab.headersFor(v.url), v.label, null, tab.incognito)
+                    )
+                }
+            }
+
+            if (!imeUp) {
+                BottomNav(
+                    selected = if (tab.isStart) NavItem.HOME else null,
+                    menuBadge = active,
+                    onSelect = { item ->
+                        when (item) {
+                            NavItem.HOME -> {
+                                focus.clearFocus()
+                                if (!tab.isStart) tab.showStart()
+                            }
+                            NavItem.TABS -> onTabs()
+                            NavItem.BOOKMARKS -> onLibrary(0)
+                            NavItem.MENU -> menu = true
+                        }
+                    },
+                )
+            }
         }
+
+        MenuSheet(
+            visible = menu,
+            s = MenuState(
+                isStart = tab.isStart,
+                canBack = tab.canGoBack,
+                canForward = tab.canGoForward,
+                loading = tab.progress < 100,
+                bookmarked = bookmarked,
+                shortcut = isShortcut,
+                desktop = tab.desktop,
+                adBlock = Settings.adBlock,
+                adsAllowedHere = adsAllowedHere,
+                blocked = tab.blocked,
+                downloads = active,
+            ),
+            a = actions,
+            onDismiss = { menu = false },
+        )
     }
 }
 
@@ -414,88 +498,6 @@ private fun WebHost(tab: BrowserTab) {
         onRelease = { it.removeAllViews() },
         modifier = Modifier.fillMaxSize(),
     )
-}
-
-// ---- tabs --------------------------------------------------------------------------------
-
-@Composable
-private fun TabsPage(host: BrowserHost, onDone: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${host.tabs.size} tabs", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { host.newTab(incognito = true); onDone() }) { Text("Incognito") }
-            Button(onClick = { host.newTab(); onDone() }) { Text("New tab") }
-        }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(host.tabs, key = { _, t -> t.id }) { i, t ->
-                Card(onClick = { host.currentIndex = i; onDone() }, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                t.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (i == host.currentIndex) FontWeight.Bold else FontWeight.Normal,
-                            )
-                            Text(
-                                (if (t.incognito) "Incognito · " else "") + (if (t.isStart) "Start page" else t.url),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        TextButton(onClick = { host.closeTab(i) }) { Text("Close") }
-                    }
-                }
-            }
-        }
-        TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
-    }
-}
-
-// ---- bookmarks and history ---------------------------------------------------------------
-
-@Composable
-private fun LibraryPage(
-    title: String,
-    entries: List<Library.Entry>,
-    emptyText: String,
-    actionLabel: String,
-    onAction: (Library.Entry) -> Unit,
-    clearAll: (() -> Unit)?,
-    onOpen: (String) -> Unit,
-    onBack: () -> Unit,
-) {
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            if (clearAll != null && entries.isNotEmpty()) TextButton(onClick = clearAll) { Text("Clear all") }
-            TextButton(onClick = onBack) { Text("Back") }
-        }
-        if (entries.isEmpty()) {
-            Text(emptyText, style = MaterialTheme.typography.bodyMedium)
-        } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(entries) { e ->
-                    Card(onClick = { onOpen(e.url) }, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(e.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    e.url, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            TextButton(onClick = { onAction(e) }) { Text(actionLabel) }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 // ---- settings ----------------------------------------------------------------------------
@@ -608,6 +610,16 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
                         Text("Block ads on all sites again")
                     }
                 }
+            }
+        }
+
+        item { SectionTitle("Comet AI") }
+        item { AiSetup() }
+
+        item { SectionTitle("Home screen") }
+        item {
+            SettingSwitch("Top stories", "Shows news from BBC News under your shortcuts.", Settings.newsOn) {
+                Settings.newsOn = it; Settings.save()
             }
         }
 
@@ -746,20 +758,36 @@ private fun DownloadsPage(onBack: () -> Unit) {
 
 @Composable
 private fun DownloadRow(item: DownloadHub.Item) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ext = com.xdm.app.engine.FileTypes.extOf(item.name)
+    val risky = com.xdm.app.engine.FileTypes.isRisky(ext)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             val p = if (item.total > 0) item.done.toFloat() / item.total else 0f
-            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-            val peers = if (item.kind == DownloadHub.Kind.TORRENT) " · ${item.peers} peers" else ""
+            if (item.state != DownloadHub.State.DONE) {
+                if (item.state == DownloadHub.State.SAVING) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+            }
+            val peers = if (item.kind == DownloadHub.Kind.TORRENT) " \u00b7 ${item.peers} peers" else ""
+            val left = if (item.etaSec >= 0) " \u00b7 " + Notifier.formatEta(item.etaSec) else ""
             Text(
                 when (item.state) {
                     DownloadHub.State.QUEUED -> "Waiting in queue"
-                    DownloadHub.State.PAUSED -> "Paused · ${size(item.done)} of ${size(item.total)}"
-                    else -> "${size(item.done)} of ${size(item.total)} · ${size(item.speed)}/s$peers"
+                    DownloadHub.State.PAUSED -> "Paused \u00b7 ${size(item.done)} of ${size(item.total)}"
+                    DownloadHub.State.SAVING -> "Saving to ${Storage.WHERE}\u2026"
+                    DownloadHub.State.DONE -> "Saved in ${item.savedWhere ?: Storage.WHERE}"
+                    DownloadHub.State.FAILED -> "Stopped"
+                    else -> "${size(item.done)} of ${size(item.total)} \u00b7 ${size(item.speed)}/s$left$peers"
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (risky) {
+                Text(
+                    "This kind of file can install or run programs. Only open it if you trust where it came from.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (item.state) {
                     DownloadHub.State.RUNNING, DownloadHub.State.QUEUED ->
@@ -768,7 +796,25 @@ private fun DownloadRow(item: DownloadHub.Item) {
                         if (item.source.isNotEmpty()) {
                             TextButton(onClick = { DownloadHub.resume(item.id) }) { Text("Resume") }
                         }
-                    DownloadHub.State.DONE -> Text("Finished", modifier = Modifier.padding(horizontal = 12.dp))
+                    DownloadHub.State.SAVING -> Text("Saving", modifier = Modifier.padding(horizontal = 12.dp))
+                    DownloadHub.State.DONE -> {
+                        if (item.savedUri != null) {
+                            TextButton(onClick = {
+                                try {
+                                    val mime = com.xdm.app.engine.FileTypes.mimeFromExt(ext) ?: "*/*"
+                                    ctx.startActivity(
+                                        android.content.Intent(android.content.Intent.ACTION_VIEW)
+                                            .setDataAndType(android.net.Uri.parse(item.savedUri), mime)
+                                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    )
+                                } catch (_: Exception) {
+                                    android.widget.Toast.makeText(ctx, "No app can open this file", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }) { Text("Open") }
+                        } else {
+                            Text("Finished", modifier = Modifier.padding(horizontal = 12.dp))
+                        }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { DownloadHub.remove(item.id) }) { Text("Remove") }

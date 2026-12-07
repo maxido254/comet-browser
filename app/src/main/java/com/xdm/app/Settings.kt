@@ -37,6 +37,16 @@ object Settings {
     var autoTune by mutableStateOf(true)
     var defaultConnections by mutableIntStateOf(16)
 
+    // Home screen
+    var newsOn by mutableStateOf(true)
+    var newsFeed by mutableStateOf("top")
+
+    // Comet AI. The key is kept in this app's private storage and sent only to the provider chosen here.
+    var aiProvider by mutableStateOf("anthropic") // "anthropic" or "openai" (any OpenAI-compatible service)
+    var aiKey by mutableStateOf("")
+    var aiModel by mutableStateOf("claude-haiku-5-5")
+    var aiBase by mutableStateOf("https://api.openai.com/v1")
+
     private lateinit var prefs: SharedPreferences
 
     fun init(ctx: Context) {
@@ -52,6 +62,13 @@ object Settings {
         autoUpdateLists = prefs.getBoolean("autoupdate", true)
         autoTune = prefs.getBoolean("autotune", true)
         defaultConnections = prefs.getInt("connections", 16).coerceIn(1, 32)
+        newsOn = prefs.getBoolean("newsOn", true)
+        newsFeed = prefs.getString("newsFeed", "top") ?: "top"
+        aiProvider = prefs.getString("aiProvider", "anthropic") ?: "anthropic"
+        val rawKey = prefs.getString("aiKey", "") ?: ""
+        aiKey = if (rawKey.startsWith("e:") || rawKey.startsWith("p:")) (Secrets.decrypt(rawKey) ?: "") else rawKey
+        aiModel = prefs.getString("aiModel", defaultModel(aiProvider)) ?: defaultModel(aiProvider)
+        aiBase = prefs.getString("aiBase", defaultBase()) ?: defaultBase()
         push()
     }
 
@@ -68,7 +85,27 @@ object Settings {
             .putBoolean("autoupdate", autoUpdateLists)
             .putBoolean("autotune", autoTune)
             .putInt("connections", defaultConnections)
+            .putBoolean("newsOn", newsOn)
+            .putString("newsFeed", newsFeed)
+            .putString("aiProvider", aiProvider)
+            .putString("aiKey", Secrets.encrypt(aiKey))
+            .putString("aiModel", aiModel)
+            .putString("aiBase", aiBase)
             .apply()
+    }
+
+    fun defaultModel(provider: String) = if (provider == "openai") "gpt-4o-mini" else "claude-haiku-5-5"
+
+    fun defaultBase() = "https://api.openai.com/v1"
+
+    fun aiReady() = aiKey.isNotBlank()
+
+    /** Switches provider and swaps the model name only if it is still the other provider's default. */
+    fun setProvider(p: String) {
+        if (p == aiProvider) return
+        if (aiModel.isBlank() || aiModel == defaultModel(aiProvider)) aiModel = defaultModel(p)
+        aiProvider = p
+        save()
     }
 
     private fun push() {

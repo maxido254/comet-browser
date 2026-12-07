@@ -76,3 +76,12 @@ Built on Android's WebView (the Chromium engine Chrome uses).
 - Incognito downloads are not saved in the download list across restarts.
 - Not included: per-torrent file selection, scheduling, saved passwords, extensions,
   downloads from `blob:` links.
+
+## Latest changes
+- Downloads are saved to `Downloads/Comet Downloads` (the folder appears with the first finished file on Android 10+).
+- File names are fixed from server headers, the link and the file's first bytes, so files keep their real extension (.mp4, .msi ...) instead of `.bin`.
+- Time left is shown per download and in the notification, which has a Pause all button.
+- Videos found on a page appear in a docked, non-blocking list under the page.
+- Security: https-to-http redirect blocking, cookies only sent to the originating site, AI key encrypted with Android Keystore, other apps open only after a tap.
+
+Created and designed by Maxx and Knight.

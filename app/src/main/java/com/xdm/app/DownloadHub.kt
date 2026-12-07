@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import com.xdm.app.engine.FileTypes
+import com.xdm.app.engine.SecureHttp
 import com.xdm.app.engine.SegmentedDownloader
 import com.xdm.app.engine.TorrentEngine
 import kotlinx.coroutines.*
@@ -29,7 +31,7 @@ import java.util.UUID
  */
 object DownloadHub {
     enum class Kind { HTTP, TORRENT }
-    enum class State { QUEUED, RUNNING, PAUSED, DONE, FAILED }
+    enum class State { QUEUED, RUNNING, SAVING, PAUSED, DONE, FAILED }
 
     data class Item(
         val id: String,
@@ -47,13 +49,23 @@ object DownloadHub {
         val error: String? = null,
         /** Downloads started from an incognito tab are never written to disk as history. */
         val incognito: Boolean = false,
+        /** True once the real file name has been worked out from the server's reply. */
+        val resolved: Boolean = false,
+        /** True once every byte is on the phone (the file may still be waiting to be moved to Downloads). */
+        val downloaded: Boolean = false,
+        /** Seconds left, smoothed; -1 when unknown. */
+        val etaSec: Long = -1,
+        /** Where the finished file lives in the public Downloads folder. */
+        val savedUri: String? = null,
+        val savedWhere: String? = null,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val jobs = mutableMapOf<String, Job>()
     private val http = SegmentedDownloader()
     private val torrents = TorrentEngine()
-    private val fetcher = OkHttpClient()
+    private val fetcher = OkHttpClient.Builder().addNetworkInterceptor(SecureHttp.guard).build()
+    private val smooth = mutableMapOf<String, Double>()
 
     private lateinit var appCtx: Context
     private lateinit var dir: File
@@ -95,7 +107,7 @@ object DownloadHub {
         }
         val kind = if (isMagnet) Kind.TORRENT else Kind.HTTP
         val name = if (isMagnet) "Fetching torrent info"
-        else uniqueName((fileName ?: guessName(text)).replace('/', '_'))
+        else uniqueName(FileTypes.sanitize(fileName ?: guessName(text)).ifEmpty { "download" }, null)
         val item = Item(
             id = UUID.randomUUID().toString(), source = text, name = name, kind = kind,
             connections = connections, headers = headers, incognito = incognito,
@@ -108,8 +120,17 @@ object DownloadHub {
     fun addTorrentFromUri(uri: Uri) {
         scope.launch(Dispatchers.IO) {
             try {
-                val bytes = appCtx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IOException("Cannot open the file")
+                val bytes = appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > 16 * 1024 * 1024) throw IOException("That file is too large to be a .torrent")
+                    }
+                    out.toByteArray()
+                } ?: throw IOException("Cannot open the file")
                 addTorrentBytes(bytes)
             } catch (e: Exception) {
                 addFailed("Torrent file", e.message ?: "Could not read the torrent file")
@@ -121,14 +142,20 @@ object DownloadHub {
     fun addTorrentFromUrl(url: String, headers: Map<String, String> = emptyMap(), incognito: Boolean = false) {
         scope.launch(Dispatchers.IO) {
             try {
-                val req = Request.Builder().url(url).apply {
-                    headers.forEach { (k, v) -> header(k, v) }
-                }.build()
+                val req = SecureHttp.request(url, headers).build()
                 val bytes = fetcher.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
-                    r.body!!.bytes()
+                    val src = r.body!!.source()
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = src.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > 16 * 1024 * 1024) throw IOException("That file is too large to be a .torrent")
+                    }
+                    out.toByteArray()
                 }
-                if (bytes.size > 16 * 1024 * 1024) throw IOException("That file is too large to be a .torrent")
                 addTorrentBytes(bytes, incognito)
             } catch (e: Exception) {
                 addFailed(guessName(url), e.message ?: "Could not fetch the torrent file")
@@ -162,7 +189,8 @@ object DownloadHub {
     fun pause(id: String) {
         val item = _items.value.firstOrNull { it.id == id } ?: return
         if (item.state != State.RUNNING && item.state != State.QUEUED) return
-        update(id) { it.copy(state = State.PAUSED, speed = 0) }
+        smooth.remove(id)
+        update(id) { it.copy(state = State.PAUSED, speed = 0, etaSec = -1) }
         synchronized(this) { jobs.remove(id) }?.cancel()
         pump()
     }
@@ -188,6 +216,7 @@ object DownloadHub {
         val item = _items.value.firstOrNull { it.id == id } ?: return
         synchronized(this) { jobs.remove(id) }?.cancel()
         _items.update { list -> list.filterNot { it.id == id } }
+        smooth.remove(id)
         if (item.state != State.DONE && item.kind == Kind.HTTP) {
             File(dir, item.name).delete()
             File(dir, item.name + ".maxx").delete()
@@ -233,22 +262,43 @@ object DownloadHub {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             try {
-                when (item.kind) {
-                    Kind.HTTP -> http.download(item.source, File(dir, item.name), item.connections, item.headers, Settings.autoTune) { p ->
-                        progress(item.id) { it.copy(done = p.done, total = p.total, speed = p.bytesPerSec) }
+                if (!item.downloaded) when (item.kind) {
+                    Kind.HTTP -> http.download(
+                        item.source,
+                        { meta ->
+                            val cur = _items.value.firstOrNull { it.id == item.id } ?: item
+                            val name = if (cur.resolved) cur.name else {
+                                val n = FileTypes.resolveName(cur.name, meta.finalUrl, meta.mime, meta.disposition, meta.head)
+                                uniqueName(n, item.id)
+                            }
+                            update(item.id) { it.copy(name = name, resolved = true) }
+                            File(dir, name)
+                        },
+                        item.connections, item.headers, Settings.autoTune,
+                    ) { p ->
+                        progress(item.id, p.done, p.total, p.bytesPerSec) { it }
                     }
                     Kind.TORRENT -> torrents.downloadTorrent(item.source, dir) { s ->
-                        progress(item.id) {
-                            it.copy(name = s.name, done = s.done, total = s.total, speed = s.bytesPerSec, peers = s.peers)
-                        }
+                        progress(item.id, s.done, s.total, s.bytesPerSec) { it.copy(name = s.name, peers = s.peers) }
                     }
                 }
-                update(item.id) { it.copy(state = State.DONE, speed = 0) }
+                update(item.id) { it.copy(state = State.SAVING, speed = 0, etaSec = -1, downloaded = true) }
+                val cur = _items.value.firstOrNull { it.id == item.id } ?: item
+                val saved = withContext(Dispatchers.IO) {
+                    Storage.publish(appCtx, File(dir, cur.name), null)
+                }
+                withContext(Dispatchers.IO) {
+                    File(dir, cur.name).let { if (it.isDirectory) it.deleteRecursively() else it.delete() }
+                    File(dir, cur.name + ".maxx").delete()
+                }
+                update(item.id) { it.copy(state = State.DONE, savedUri = saved.uri, savedWhere = saved.where) }
+                if (!cur.incognito) _items.value.firstOrNull { it.id == item.id }?.let { Notifier.finished(appCtx, it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                update(item.id) { it.copy(state = State.FAILED, speed = 0, error = e.message) }
+                update(item.id) { it.copy(state = State.FAILED, speed = 0, etaSec = -1, error = e.message) }
             } finally {
+                smooth.remove(item.id)
                 synchronized(this@DownloadHub) { if (jobs[item.id] === self) jobs.remove(item.id) }
                 pump()
                 stopServiceIfIdle()
@@ -259,7 +309,7 @@ object DownloadHub {
     }
 
     private fun stopServiceIfIdle() {
-        if (_items.value.none { it.state == State.RUNNING || it.state == State.QUEUED }) {
+        if (_items.value.none { it.state == State.RUNNING || it.state == State.QUEUED || it.state == State.SAVING }) {
             appCtx.stopService(Intent(appCtx, DownloadService::class.java))
         }
     }
@@ -267,14 +317,28 @@ object DownloadHub {
     private fun update(id: String, f: (Item) -> Item) =
         _items.update { list -> list.map { if (it.id == id) f(it) else it } }
 
-    /** Progress ticks only apply while the item is running, so a late tick cannot undo a pause. */
-    private fun progress(id: String, f: (Item) -> Item) =
-        _items.update { list -> list.map { if (it.id == id && it.state == State.RUNNING) f(it) else it } }
+    /**
+     * Progress ticks only apply while the item is running, so a late tick cannot undo a pause.
+     * Speed is smoothed (so the time left doesn't jump around) and turned into a time-left estimate.
+     */
+    private fun progress(id: String, done: Long, total: Long, rawSpeed: Long, f: (Item) -> Item) {
+        val prev = smooth[id] ?: 0.0
+        val sp = if (prev <= 0.0) rawSpeed.toDouble() else 0.3 * rawSpeed + 0.7 * prev
+        smooth[id] = sp
+        val eta = if (sp >= 1.0 && total > done) ((total - done) / sp).toLong() else -1L
+        _items.update { list ->
+            list.map {
+                if (it.id == id && it.state == State.RUNNING) {
+                    f(it).copy(done = done, total = total, speed = sp.toLong(), etaSec = eta)
+                } else it
+            }
+        }
+    }
 
     // ---- names -----------------------------------------------------------------------
 
-    private fun uniqueName(name: String): String {
-        val taken = _items.value.map { it.name }.toSet()
+    private fun uniqueName(name: String, exceptId: String?): String {
+        val taken = _items.value.filter { it.id != exceptId }.map { it.name }.toSet()
         val ext = if (name.contains('.')) "." + name.substringAfterLast('.') else ""
         val base = name.removeSuffix(ext)
         var candidate = name
@@ -287,7 +351,7 @@ object DownloadHub {
     }
 
     private fun guessName(url: String): String =
-        url.substringBefore('?').substringAfterLast('/').ifBlank { "download.bin" }
+        url.substringBefore('?').substringAfterLast('/').ifBlank { "download" }
 
     // ---- saving the list across restarts ------------------------------------------------
 
@@ -306,6 +370,10 @@ object DownloadHub {
                     put("total", i.total)
                     put("state", i.state.name)
                     put("error", i.error ?: JSONObject.NULL)
+                    put("resolved", i.resolved)
+                    put("downloaded", i.downloaded)
+                    put("savedUri", i.savedUri ?: JSONObject.NULL)
+                    put("savedWhere", i.savedWhere ?: JSONObject.NULL)
                 }
             )
         }
@@ -333,7 +401,11 @@ object DownloadHub {
                     headers = headers,
                     done = o.getLong("done"),
                     total = o.getLong("total"),
-                    state = if (saved == State.RUNNING || saved == State.QUEUED) State.PAUSED else saved,
+                    state = if (saved == State.RUNNING || saved == State.QUEUED || saved == State.SAVING) State.PAUSED else saved,
+                    resolved = o.optBoolean("resolved", false),
+                    downloaded = o.optBoolean("downloaded", false),
+                    savedUri = if (o.isNull("savedUri")) null else o.optString("savedUri"),
+                    savedWhere = if (o.isNull("savedWhere")) null else o.optString("savedWhere"),
                     error = if (o.isNull("error")) null else o.getString("error"),
                 )
             }

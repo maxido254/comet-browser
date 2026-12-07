@@ -14,6 +14,7 @@ object Library {
 
     val bookmarks = mutableStateListOf<Entry>()
     val history = mutableStateListOf<Entry>()
+    val shortcuts = mutableStateListOf<Entry>()
 
     private lateinit var prefs: SharedPreferences
 
@@ -22,6 +23,41 @@ object Library {
         prefs = ctx.applicationContext.getSharedPreferences("comet_library", Context.MODE_PRIVATE)
         bookmarks.addAll(read("bookmarks"))
         history.addAll(read("history"))
+        if (prefs.contains("shortcuts")) {
+            shortcuts.addAll(read("shortcuts"))
+        } else {
+            shortcuts.addAll(
+                listOf(
+                    Entry("Gmail", "https://mail.google.com/"),
+                    Entry("YouTube", "https://m.youtube.com/"),
+                    Entry("Reddit", "https://www.reddit.com/"),
+                    Entry("X", "https://x.com/"),
+                )
+            )
+            write("shortcuts", shortcuts)
+        }
+    }
+
+    private fun hostOf(url: String): String =
+        try { android.net.Uri.parse(url).host.orEmpty().removePrefix("www.") } catch (_: Exception) { "" }
+
+    fun isShortcut(url: String): Boolean {
+        val h = hostOf(url)
+        return h.isNotEmpty() && shortcuts.any { hostOf(it.url) == h }
+    }
+
+    /** Adds the site of [url] to the home screen, or removes it if it is already there. */
+    fun toggleShortcut(title: String, url: String) {
+        val h = hostOf(url)
+        if (h.isEmpty()) return
+        val i = shortcuts.indexOfFirst { hostOf(it.url) == h }
+        if (i >= 0) {
+            shortcuts.removeAt(i)
+        } else {
+            val scheme = try { android.net.Uri.parse(url).scheme ?: "https" } catch (_: Exception) { "https" }
+            shortcuts.add(Entry(title.ifBlank { h }, "$scheme://$h/", System.currentTimeMillis()))
+        }
+        write("shortcuts", shortcuts)
     }
 
     fun isBookmarked(url: String) = bookmarks.any { it.url == url }

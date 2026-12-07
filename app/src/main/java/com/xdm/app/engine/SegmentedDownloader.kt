@@ -6,7 +6,6 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
-import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -39,7 +38,13 @@ import java.util.concurrent.atomic.AtomicLong
 class SegmentedDownloader {
     data class Progress(val done: Long, val total: Long, val bytesPerSec: Long)
 
-    private class Info(val length: Long, val rangeable: Boolean, val finalUrl: String)
+    /** What the server told us about the file, used to pick a proper name. [head] is the first bytes. */
+    class Meta(
+        val finalUrl: String, val length: Long, val mime: String?,
+        val disposition: String?, val head: ByteArray,
+    )
+
+    private class Info(val length: Long, val rangeable: Boolean, val finalUrl: String, val meta: Meta)
     private class HttpError(val code: Int) : IOException("HTTP $code")
 
     private val client = OkHttpClient.Builder()
@@ -49,6 +54,7 @@ class SegmentedDownloader {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .addNetworkInterceptor(SecureHttp.guard)
         .build()
 
     /** Depends only on the file size, so a resume with different settings still lines up. */
@@ -60,15 +66,17 @@ class SegmentedDownloader {
 
     suspend fun download(
         url: String,
-        dest: File,
+        destFor: (Meta) -> File,
         connections: Int = 16,
         headers: Map<String, String> = emptyMap(),
         autoTune: Boolean = true,
         onProgress: (Progress) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val info = probe(url, headers)
+        val dest = destFor(info.meta)
+        dest.parentFile?.mkdirs()
         if (!info.rangeable || info.length <= 0) {
-            singleStream(info.finalUrl, headers, dest, onProgress)
+            singleStream(info.finalUrl, url, headers, dest, onProgress)
             return@withContext
         }
 
@@ -146,24 +154,37 @@ class SegmentedDownloader {
         onProgress(Progress(total, total, 0))
     }
 
-    /** Range probe: more reliable than HEAD, which many servers handle badly. Also resolves redirects. */
+    /**
+     * Range probe: more reliable than HEAD, which many servers handle badly. Also resolves redirects,
+     * and reads the type, the file name header and the first bytes so the file can be named correctly.
+     */
     private fun probe(url: String, headers: Map<String, String>): Info {
-        val req = Request.Builder().url(url).withHeaders(headers).header("Range", "bytes=0-0").build()
+        val req = SecureHttp.request(url, headers).header("Range", "bytes=0-1023").build()
         client.newCall(req).execute().use { r ->
             val finalUrl = r.request.url.toString()
+            val mime = r.header("Content-Type")
+            val disp = r.header("Content-Disposition")
+            if (!r.isSuccessful) throw HttpError(r.code)
+            val head = try {
+                val src = r.body!!.source()
+                val out = java.io.ByteArrayOutputStream()
+                val tmp = ByteArray(1024)
+                while (out.size() < 1024) {
+                    val n = src.read(tmp, 0, 1024 - out.size())
+                    if (n < 0) break
+                    out.write(tmp, 0, n)
+                }
+                out.toByteArray()
+            } catch (_: IOException) {
+                ByteArray(0)
+            }
             if (r.code == 206) {
                 val total = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L
-                return Info(total, total > 0, finalUrl)
+                return Info(total, total > 0, finalUrl, Meta(finalUrl, total, mime, disp, head))
             }
-            if (!r.isSuccessful) throw HttpError(r.code)
-            return Info(r.header("Content-Length")?.toLongOrNull() ?: -1L, false, finalUrl)
+            val len = r.header("Content-Length")?.toLongOrNull() ?: -1L
+            return Info(len, false, finalUrl, Meta(finalUrl, len, mime, disp, head))
         }
-    }
-
-    /** Sends the browser's cookies, referer and user agent so logged-in downloads work. */
-    private fun Request.Builder.withHeaders(h: Map<String, String>): Request.Builder {
-        h.forEach { (k, v) -> header(k, v) }
-        return this
     }
 
     private fun chunkLength(index: Int, chunk: Long, total: Long): Long =
@@ -177,13 +198,13 @@ class SegmentedDownloader {
         val end = minOf(start + chunk, total) - 1
         var pos = start
         var attempt = 0
-        val buf = ByteArray(256 * 1024)
+        val buf = ByteArray(128 * 1024)
         while (pos <= end) {
             currentCoroutineContext().ensureActive()
             // A resolved link can expire; after two failures go back through the original one.
             val target = if (attempt >= 2) originalUrl else finalUrl
             val call = client.newCall(
-                Request.Builder().url(target).withHeaders(headers).header("Range", "bytes=$pos-$end").build()
+                SecureHttp.request(target, headers, originalUrl).header("Range", "bytes=$pos-$end").build()
             )
             val cancelHook = currentCoroutineContext()[Job]!!.invokeOnCompletion { call.cancel() }
             try {
@@ -210,8 +231,10 @@ class SegmentedDownloader {
         }
     }
 
-    private suspend fun singleStream(url: String, headers: Map<String, String>, dest: File, onProgress: (Progress) -> Unit) {
-        val call = client.newCall(Request.Builder().url(url).withHeaders(headers).build())
+    private suspend fun singleStream(
+        url: String, originalUrl: String, headers: Map<String, String>, dest: File, onProgress: (Progress) -> Unit,
+    ) {
+        val call = client.newCall(SecureHttp.request(url, headers, originalUrl).build())
         val hook = currentCoroutineContext()[Job]!!.invokeOnCompletion { call.cancel() }
         try {
             call.execute().use { r ->
@@ -221,8 +244,8 @@ class SegmentedDownloader {
                 var done = 0L
                 var last = 0L
                 var lastT = System.nanoTime()
-                dest.outputStream().buffered(256 * 1024).use { out ->
-                    val buf = ByteArray(256 * 1024)
+                dest.outputStream().buffered(128 * 1024).use { out ->
+                    val buf = ByteArray(128 * 1024)
                     while (true) {
                         val n = src.read(buf)
                         if (n < 0) break

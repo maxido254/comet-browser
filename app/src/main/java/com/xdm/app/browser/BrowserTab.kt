@@ -20,12 +20,14 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.xdm.app.Library
+import com.xdm.app.engine.FileTypes
 import com.xdm.app.R
 import com.xdm.app.Settings
 import androidx.webkit.WebSettingsCompat
@@ -84,6 +86,12 @@ class BrowserTab(
     var desktop by mutableStateOf(false)
     var blocked by mutableIntStateOf(0)
 
+    /** Videos found on the current page. Cleared on every new page. Only touched on the main thread. */
+    val videos = mutableStateListOf<VideoItem>()
+    private val seen = HashSet<String>()
+    private val scanHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastScan = 0L
+
     // Find in page
     var findIndex by mutableIntStateOf(0)
     var findCount by mutableIntStateOf(0)
@@ -139,6 +147,10 @@ class BrowserTab(
             safeBrowsingEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
             if (incognito) cacheMode = WebSettings.LOAD_NO_CACHE
         }
         cookies().setAcceptThirdPartyCookies(web, false)
@@ -147,16 +159,14 @@ class BrowserTab(
         // Any file the page offers as a download goes to the multi-connection engine,
         // carrying the page's cookies and referer so logged-in downloads work.
         web.setDownloadListener { dlUrl, ua, disposition, mime, _ ->
-            val cookie = cookies().getCookie(dlUrl)
-            val headers = buildMap<String, String> {
-                if (!ua.isNullOrEmpty()) put("User-Agent", ua)
-                if (!cookie.isNullOrEmpty()) put("Cookie", cookie)
-                if (url.startsWith("http")) put("Referer", url)
-            }
             host.onDownload(
-                DownloadRequest(dlUrl, headers, URLUtil.guessFileName(dlUrl, disposition, mime), mime, incognito)
+                DownloadRequest(
+                    dlUrl, headersFor(dlUrl, ua), URLUtil.guessFileName(dlUrl, disposition, mime), mime, incognito,
+                )
             )
         }
+        // Scrolling can reveal videos that load later, so look again (at most every 1.5 s).
+        web.setOnScrollChangeListener { _, _, _, _, _ -> scanSoon(0) }
 
         web.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             findIndex = activeMatchOrdinal
@@ -177,8 +187,9 @@ class BrowserTab(
                 }
                 return when (uri.scheme?.lowercase()) {
                     "http", "https", "about", "data", "blob", "javascript", "file" -> false
-                    "magnet" -> { host.onMagnet(uri.toString(), incognito); true }
-                    else -> { host.openExternal(uri); true }
+                    // Other apps open only after a tap, so a page can't launch them on its own.
+                    "magnet" -> { if (request.hasGesture()) host.onMagnet(uri.toString(), incognito); true }
+                    else -> { if (request.hasGesture()) host.openExternal(uri); true }
                 }
             }
 
@@ -187,10 +198,16 @@ class BrowserTab(
                     view.post { blocked++ }
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
+                val target = request.url.toString()
+                if (!request.isForMainFrame && VideoSniffer.looksLikeMedia(target)) view.post { addVideo(target) }
                 return null
             }
 
-            override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) { blocked = 0; sync(u) }
+            override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) {
+                blocked = 0
+                videos.clear(); seen.clear()
+                sync(u)
+            }
 
             override fun onPageCommitVisible(view: WebView, u: String?) {
                 AdBlocker.cosmeticScript(pageHost)?.let { view.evaluateJavascript(it, null) }
@@ -208,6 +225,7 @@ class BrowserTab(
             override fun onPageFinished(view: WebView, u: String?) {
                 sync(u)
                 AdBlocker.cosmeticScript(pageHost)?.let { view.evaluateJavascript(it, null) }
+                scanSoon(500); scanSoon(3000); scanSoon(8000)
                 // Incognito tabs leave no history behind.
                 if (!incognito && !isStart && url.startsWith("http")) {
                     Library.addHistory(view.title ?: "", url)
@@ -239,6 +257,43 @@ class BrowserTab(
         }
     }
 
+    /** The headers a download of [target] needs: the browser's identity, cookies and referer. */
+    fun headersFor(target: String, ua: String? = null): Map<String, String> {
+        val cookie = cookies().getCookie(target)
+        return buildMap {
+            put("User-Agent", ua?.takeIf { it.isNotEmpty() } ?: web.settings.userAgentString)
+            if (!cookie.isNullOrEmpty()) put("Cookie", cookie)
+            if (url.startsWith("http")) put("Referer", url)
+        }
+    }
+
+    private fun addVideo(u: String) {
+        if (videos.size >= 40 || !u.startsWith("http", true) || !VideoSniffer.looksLikeMedia(u)) return
+        val key = u.substringBefore('#')
+        if (!seen.add(key)) return
+        val item = VideoItem(key, VideoSniffer.labelFor(key, title), FileTypes.extOf(key.substringBefore('?')).ifEmpty { "mp4" })
+        videos.add(item)
+        VideoSniffer.lookupSize(item, headersFor(key)) {
+            // Re-publish the row so the size appears.
+            scanHandler.post { val i = videos.indexOf(item); if (i >= 0) videos[i] = item }
+        }
+    }
+
+    /** Reads the page's own media tags. Runs a moment after the page changes, and is rate limited. */
+    fun scanSoon(delayMs: Long) {
+        scanHandler.postDelayed({
+            val now = System.currentTimeMillis()
+            if (now - lastScan < 1500 || isStart) return@postDelayed
+            lastScan = now
+            web.evaluateJavascript(VideoSniffer.SCAN_JS) { raw ->
+                val json = try { org.json.JSONTokener(raw).nextValue() as? String } catch (_: Exception) { null }
+                VideoSniffer.parse(json).forEach { addVideo(it) }
+            }
+        }, delayMs)
+    }
+
+    fun rescanVideos() { lastScan = 0; scanSoon(0) }
+
     private fun sync(u: String?) {
         url = u ?: ""
         pageHost = try { Uri.parse(url).host } catch (_: Exception) { null }
@@ -249,12 +304,23 @@ class BrowserTab(
 
     fun load(input: String) { web.loadUrl(Omnibox.resolve(input)) }
 
+    /** The home screen is drawn natively, so a start tab is just a blank page underneath it. */
     fun showStart() {
-        val logo = "data:image/png;base64," + Base64.encodeToString(
-            web.context.resources.openRawResource(R.raw.comet_logo_small).use { it.readBytes() },
-            Base64.NO_WRAP,
-        )
-        web.loadDataWithBaseURL("about:blank", startPageHtml(logo, incognito, isolated, Settings.template(), Settings.engineName()), "text/html", "utf-8", null)
+        web.loadUrl("about:blank")
+    }
+
+    /** Reads the visible text of the page (first 12,000 characters) for Comet AI. */
+    fun readPage(done: (String) -> Unit) {
+        web.evaluateJavascript(
+            "(function(){try{return (document.body&&document.body.innerText||'').slice(0,12000);}catch(e){return '';}})()"
+        ) { raw ->
+            val text = try {
+                (org.json.JSONTokener(raw).nextValue() as? String).orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            done(text)
+        }
     }
 
     private fun isLocalHost(h: String?): Boolean =
@@ -293,6 +359,7 @@ class BrowserTab(
     }
 
     fun destroy() {
+        scanHandler.removeCallbacksAndMessages(null)
         web.stopLoading()
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
