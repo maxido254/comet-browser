@@ -89,39 +89,10 @@ fun HomePage(
             )
         }
 
-        // Search or ask
-        item {
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(28.dp))
-                    .background(cs.surfaceVariant).padding(start = 18.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CometIcon(Ic.SEARCH, cs.primary, 24.dp)
-                Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    if (query.isEmpty()) {
-                        Text("Search or ask Comet", color = cs.onSurfaceVariant, fontSize = 17.sp)
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 17.sp),
-                        cursorBrush = SolidColor(cs.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) onSearch(query) }),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                IconTap(onClick = { onAsk(query) }) {
-                    CometIcon(Ic.SPARKLE, cs.primary, 24.dp)
-                }
-            }
-        }
-
         // Comet AI entry points
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = { onAsk(query) }, modifier = Modifier.weight(1f)) {
+                FilledTonalButton(onClick = { onAsk("") }, modifier = Modifier.weight(1f)) {
                     CometIcon(Ic.SPARKLE, cs.primary, 18.dp)
                     Spacer(Modifier.width(8.dp))
                     Text("Ask Comet AI", maxLines = 1)
