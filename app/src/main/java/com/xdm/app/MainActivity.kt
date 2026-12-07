@@ -62,7 +62,6 @@ import com.xdm.app.browser.AdBlocker
 import com.xdm.app.browser.BrowserHost
 import com.xdm.app.browser.BrowserTab
 import com.xdm.app.browser.DownloadRequest
-import com.xdm.app.browser.Suggest
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
