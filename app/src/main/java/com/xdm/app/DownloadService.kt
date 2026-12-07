@@ -22,7 +22,7 @@ class DownloadService : Service() {
             NotificationChannel("xdm", "Downloads", NotificationManager.IMPORTANCE_LOW)
         )
         val n = Notification.Builder(this, "xdm")
-            .setContentTitle("Maxx Download Manager")
+            .setContentTitle("Comet")
             .setContentText("Downloading")
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
@@ -37,7 +37,8 @@ class DownloadService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "maxx:download")
                 .apply { acquire(6 * 60 * 60 * 1000L) }
         }
-        return START_STICKY
+        // Not sticky: after a crash there is nothing to keep alive, and the user resumes from the app.
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

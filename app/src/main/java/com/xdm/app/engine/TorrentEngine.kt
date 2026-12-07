@@ -9,7 +9,8 @@ import java.io.File
 /**
  * Torrent downloads on top of libtorrent (jlibtorrent).
  *
- * Tuned for throughput: many peer connections, no rate cap, several active torrents.
+ * Tuned for throughput: many peer connections, no rate cap. How many torrents run at once
+ * is decided by DownloadHub's queue, not here.
  * Method names follow jlibtorrent 1.2.x. If you bump the version and a call stops
  * compiling, check that release's SessionManager / SettingsPack API.
  */
@@ -23,6 +24,16 @@ class TorrentEngine {
         val finished: Boolean,
     )
 
+    data class Meta(val name: String, val size: Long)
+
+    companion object {
+        /** Reads the name and size out of .torrent bytes. Throws if the data is not a torrent. */
+        fun inspect(bytes: ByteArray): Meta {
+            val info = TorrentInfo.bdecode(bytes)
+            return Meta(info.name(), info.totalSize())
+        }
+    }
+
     private val session = SessionManager()
     private var started = false
 
@@ -33,24 +44,33 @@ class TorrentEngine {
         val sp = SettingsPack()
         sp.connectionsLimit(500)
         sp.downloadRateLimit(0)   // 0 = unlimited
-        sp.activeDownloads(8)
-        sp.activeLimit(16)
+        sp.activeDownloads(16)
+        sp.activeLimit(32)
         session.applySettings(sp)
         started = true
     }
 
-    /** Downloads a magnet link. Suspends until finished, reporting status about once a second. */
-    suspend fun downloadMagnet(
-        magnet: String,
+    /**
+     * Downloads a magnet link, or a saved .torrent file when [source] is a file path.
+     * Suspends until finished, reporting status about once a second.
+     */
+    suspend fun downloadTorrent(
+        source: String,
         saveDir: File,
         onStatus: (Status) -> Unit,
     ) = withContext(Dispatchers.IO) {
         ensureStarted()
         saveDir.mkdirs()
 
-        val data = session.fetchMagnet(magnet, 90, saveDir)
-            ?: throw IllegalStateException("No peers returned metadata for this magnet link")
-        val info = TorrentInfo.bdecode(data)
+        val info = if (source.startsWith("magnet:", ignoreCase = true)) {
+            val data = session.fetchMagnet(source, 90, false)
+                ?: throw IllegalStateException("No peers returned metadata for this magnet link")
+            TorrentInfo.bdecode(data)
+        } else {
+            val f = File(source)
+            if (!f.exists()) throw IllegalStateException("The saved .torrent file is missing")
+            TorrentInfo.bdecode(f.readBytes())
+        }
         session.download(info, saveDir)
         val handle = session.find(info.infoHash())
             ?: throw IllegalStateException("Torrent did not start")

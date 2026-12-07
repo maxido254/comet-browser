@@ -9,7 +9,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.comet.browser"
+        applicationId = "com.comet"
         minSdk = 26
         targetSdk = 35
         versionCode = 2
@@ -46,9 +46,6 @@ dependencies {
     // Per-tab profiles, used to keep incognito tabs' cookies and storage separate.
     implementation("androidx.webkit:webkit:1.12.1")
 
-    // Torrent engine (libtorrent). Verify current versions on Maven Central.
-    implementation("com.frostwire:jlibtorrent:1.2.19.0")
-    implementation("com.frostwire:jlibtorrent-android-arm64:1.2.19.0")
-    implementation("com.frostwire:jlibtorrent-android-arm:1.2.19.0")
-    implementation("com.frostwire:jlibtorrent-android-x86_64:1.2.19.0")
+    // Torrent engine (libtorrent). The CI workflow downloads these jars into app/libs.
+    implementation(fileTree("libs") { include("*.jar") })
 }
