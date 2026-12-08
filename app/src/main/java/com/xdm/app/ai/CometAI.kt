@@ -236,6 +236,7 @@ object AiChat {
     /** Text to put in the input box when the chat page opens. */
     var draft = ""
 
+    private var currentId: String? = null
     private var pageUrl = ""
     private var pageText = ""
     private var seq = 0
@@ -260,8 +261,27 @@ object AiChat {
         pageText = ""
     }
 
+    /** Writes the current chat to the saved list. */
+    private fun persist() {
+        if (messages.isEmpty()) return
+        val id = currentId ?: java.util.UUID.randomUUID().toString().also { currentId = it }
+        ChatStore.save(id, messages.toList())
+    }
+
+    /** Opens a saved chat so it can be read and continued. */
+    fun open(c: ChatStore.Saved) {
+        seq++
+        job?.cancel()
+        busy = false
+        clearPage()
+        messages.clear()
+        c.msgs.forEach { messages.add(AiMsg(it.first, it.second)) }
+        currentId = c.id
+    }
+
     fun newChat() {
         seq++
+        currentId = null
         job?.cancel()
         messages.clear()
         busy = false
@@ -277,6 +297,7 @@ object AiChat {
     fun send(text: String, image: PickedImage?) {
         if ((text.isBlank() && image == null) || busy) return
         messages.add(AiMsg("user", text.trim(), image?.preview, image?.base64))
+        persist()
         busy = true
         val id = ++seq
         val snapshot = history()
@@ -309,7 +330,7 @@ object AiChat {
             } catch (e: Exception) {
                 messages.add(AiMsg("assistant", e.message ?: "Something went wrong.", isError = true))
             } finally {
-                if (id == seq) busy = false
+                if (id == seq) { busy = false; persist() }
             }
         }
     }

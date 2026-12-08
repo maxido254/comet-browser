@@ -85,6 +85,8 @@ class MainActivity : ComponentActivity() {
         val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Comet")
         Settings.init(this)
         com.xdm.app.ai.LocalAi.init(this)
+        com.xdm.app.ai.ChatStore.init(this)
+        if (intent?.action == Launch.OPEN_AI) Launch.openAi = true
         AdBlocker.init(this)
         Library.init(this)
         DownloadHub.init(this, dir)
@@ -103,6 +105,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Launch.OPEN_AI) { Launch.openAi = true; return }
         host.handleIntent(intent)
     }
 
@@ -152,6 +155,9 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
     var autoPick by remember { mutableStateOf(false) }
     val tab = host.current
     val activity = LocalContext.current as ComponentActivity
+    LaunchedEffect(Launch.openAi) {
+        if (Launch.openAi) { Launch.openAi = false; page = Page.AI }
+    }
     if (Background.askNow) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { Background.markAsked(activity) },

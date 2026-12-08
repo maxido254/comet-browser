@@ -42,3 +42,9 @@ object Background {
         }
     }
 }
+
+/** Set when the app is opened from the "Comet AI" home-screen icon. */
+object Launch {
+    const val OPEN_AI = "com.xdm.app.OPEN_AI"
+    var openAi by mutableStateOf(false)
+}

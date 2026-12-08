@@ -87,6 +87,8 @@ fun AiPage(autoPick: Boolean, onPickConsumed: () -> Unit, onBack: () -> Unit) {
     var setupDone by remember { mutableStateOf(Settings.aiReady()) }
     // As soon as the model finishes installing, open the chat.
     LaunchedEffect(LocalAi.present) { if (LocalAi.present) setupDone = true }
+    var showHistory by remember { mutableStateOf(false) }
+    if (showHistory) HistoryDialog(onClose = { showHistory = false })
     var input by remember { mutableStateOf(AiChat.takeDraft()) }
     var photo by remember { mutableStateOf<PickedImage?>(null) }
     val listState = rememberLazyListState()
@@ -125,7 +127,24 @@ fun AiPage(autoPick: Boolean, onPickConsumed: () -> Unit, onBack: () -> Unit) {
             )
             if (setupDone) {
                 if (msgs.isNotEmpty()) TextButton(onClick = { AiChat.newChat() }) { Text("New chat") }
-                IconTap(onClick = { setupDone = false }) { CometIcon(Ic.GEAR, cs.onSurfaceVariant, 22.dp) }
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconTap(onClick = { menu = true }) { CometIcon(Ic.MENU, cs.onSurfaceVariant, 22.dp) }
+                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Previous chats") },
+                            onClick = { menu = false; showHistory = true },
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Add Comet AI to home screen") },
+                            onClick = { menu = false; addHomeShortcut(ctx) },
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("AI model settings") },
+                            onClick = { menu = false; setupDone = false },
+                        )
+                    }
+                }
             }
         }
 
@@ -483,4 +502,50 @@ fun formatAnswer(src: String): AnnotatedString = buildAnnotatedString {
         append(line.substring(idx).replace("`", ""))
         if (i < lines.lastIndex) append("\n")
     }
+}
+
+
+/** Puts a "Comet AI" icon on the phone's home screen that opens straight into the chat. */
+private fun addHomeShortcut(ctx: android.content.Context) {
+    val ok = androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)
+    if (!ok) {
+        Toast.makeText(ctx, "This phone's launcher can't add shortcuts from here", Toast.LENGTH_LONG).show()
+        return
+    }
+    val intent = android.content.Intent(ctx, com.xdm.app.MainActivity::class.java)
+        .setAction(com.xdm.app.Launch.OPEN_AI)
+    val info = androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "comet-ai")
+        .setShortLabel("Comet AI")
+        .setLongLabel("Comet AI")
+        .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(ctx, com.xdm.app.R.mipmap.ic_launcher))
+        .setIntent(intent)
+        .build()
+    androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(ctx, info, null)
+}
+
+@Composable
+private fun HistoryDialog(onClose: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Previous chats") },
+        text = {
+            if (com.xdm.app.ai.ChatStore.chats.isEmpty()) {
+                Text("No saved chats yet.")
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    items(com.xdm.app.ai.ChatStore.chats.toList(), key = { it.id }) { c ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                c.title,
+                                maxLines = 2,
+                                modifier = Modifier.weight(1f).clickable { AiChat.open(c); onClose() }.padding(vertical = 12.dp),
+                            )
+                            TextButton(onClick = { com.xdm.app.ai.ChatStore.delete(c.id) }) { Text("Delete") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
 }
