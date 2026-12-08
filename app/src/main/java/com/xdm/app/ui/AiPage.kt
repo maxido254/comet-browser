@@ -224,9 +224,9 @@ private fun LocalSetup() {
             OutlinedTextField(
                 value = Settings.aiModelUrl,
                 onValueChange = { Settings.aiModelUrl = it.trim(); Settings.save() },
-                label = { Text("Model file address (.litertlm)") },
+                label = { Text("Model file address (.task)") },
                 singleLine = true,
-                supportingText = { Text("A direct https link to a LiteRT-LM model, for example one from huggingface.co/litert-community.") },
+                supportingText = { Text("A direct https link to a MediaPipe LLM model file (.task), for example one from huggingface.co/litert-community.") },
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(

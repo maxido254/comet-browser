@@ -8,15 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Engine
-import com.google.ai.edge.litertlm.EngineConfig
+import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,12 +44,13 @@ object LocalAi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
     private val mutex = Mutex()
-    private var engine: Engine? = null
+    private var engine: LlmInference? = null
     private val idle = Handler(Looper.getMainLooper())
+    private val ui = Handler(Looper.getMainLooper())
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
-        file = File(File(appCtx.filesDir, "models").apply { mkdirs() }, "comet-brain.litertlm")
+        file = File(File(appCtx.filesDir, "models").apply { mkdirs() }, "comet-brain.task")
         present = file.exists() && file.length() > 0
     }
 
@@ -164,13 +163,20 @@ object LocalAi {
         if (!present) throw IOException("The on-phone model isn't installed yet.")
         mutex.withLock {
             idle.removeCallbacksAndMessages(null)
-            val eng = engine ?: Engine(EngineConfig(modelPath = file.absolutePath, backend = Backend.CPU(), cacheDir = appCtx.cacheDir.path))
-                .also { it.initialize(); engine = it }
+            val eng = engine ?: LlmInference.createFromOptions(
+                appCtx,
+                LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(file.absolutePath)
+                    .setMaxTokens(2048)
+                    .build(),
+            ).also { engine = it }
             val sb = StringBuilder()
-            eng.createConversation().use { conv ->
-                conv.sendMessageAsync(prompt).collect { m ->
-                    sb.append(m.toString())
-                    withContext(Dispatchers.Main) { onText(sb.toString()) }
+            suspendCancellableCoroutine<Unit> { cont ->
+                eng.generateResponseAsync(prompt) { part, done ->
+                    sb.append(part)
+                    val snap = sb.toString()
+                    ui.post { onText(snap) }
+                    if (done && cont.isActive) cont.resumeWith(Result.success(Unit))
                 }
             }
             scheduleRelease()
