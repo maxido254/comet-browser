@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="comet_white">#FFFFFF</color>
+    <color name="comet_space">#070A11</color>
     <color name="ic_launcher_background">#FFFFFF</color>
 </resources>

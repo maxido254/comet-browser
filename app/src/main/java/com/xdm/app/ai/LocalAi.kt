@@ -116,7 +116,7 @@ object LocalAi {
                         if (have > 0) header("Range", "bytes=$have-")
                     }.build()
                     client.newCall(req).execute().use { r ->
-                        if (r.code == 401 || r.code == 403) throw IOException("This model needs a login. Add your Hugging Face token, or import the file instead.")
+                        if (r.code == 401 || r.code == 403) throw IOException("Download failed. Try the other size.")
                         if (r.code == 416) return@use // already complete
                         if (!r.isSuccessful) throw IOException("Download failed (HTTP ${r.code})")
                         val resumed = r.code == 206
@@ -181,26 +181,55 @@ object LocalAi {
         idle.postDelayed({ scope.launch(Dispatchers.Default) { mutex.withLock { closeEngine() } } }, 2 * 60 * 1000L)
     }
 
+    /** Asks the engine to stop writing. Done by name so it works across library versions. */
+    private fun stopNative(eng: LlmInference) {
+        try { eng.javaClass.getMethod("cancelGenerateResponseAsync").invoke(eng) } catch (_: Throwable) { }
+    }
+
     /** Answers [prompt]. [onText] receives the answer so far, so it can appear as it is written. */
     suspend fun ask(prompt: String, onText: (String) -> Unit): String = withContext(Dispatchers.Default) {
-        if (!present) throw IOException("The on-phone model isn't installed yet.")
+        if (!present) throw IOException("Comet AI isn't downloaded yet.")
         mutex.withLock {
             idle.removeCallbacksAndMessages(null)
-            val eng = engine ?: LlmInference.createFromOptions(
-                appCtx,
-                LlmInference.LlmInferenceOptions.builder()
-                    .setModelPath(file.absolutePath)
-                    .setMaxTokens(if (file.length() > 1_000_000_000L) 3072 else 1280)
-                    .build(),
-            ).also { engine = it }
+            val eng = try {
+                engine ?: LlmInference.createFromOptions(
+                    appCtx,
+                    LlmInference.LlmInferenceOptions.builder()
+                        .setModelPath(file.absolutePath)
+                        .setMaxTokens(if (isBig()) 2560 else 1280)
+                        .build(),
+                ).also { engine = it }
+            } catch (t: Throwable) {
+                closeEngine()
+                throw IOException("Not enough memory to run this one. Remove it and download the smaller version.")
+            }
             val sb = StringBuilder()
-            suspendCancellableCoroutine<Unit> { cont ->
-                eng.generateResponseAsync(prompt) { part, done ->
+            val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+            try {
+                eng.generateResponseAsync(prompt) { part, fin ->
                     sb.append(part)
+                    if (!first.isCompleted) first.complete(Unit)
                     val snap = sb.toString()
                     ui.post { onText(snap) }
-                    if (done && cont.isActive) cont.resumeWith(Result.success(Unit))
+                    if (fin) done.complete(Unit)
                 }
+                if (kotlinx.coroutines.withTimeoutOrNull(150_000) { first.await() } == null) {
+                    stopNative(eng); closeEngine()
+                    throw IOException("Comet AI couldn't start on this phone. Remove it and download the smaller version.")
+                }
+                if (kotlinx.coroutines.withTimeoutOrNull(600_000) { done.await() } == null) {
+                    stopNative(eng); closeEngine()
+                }
+            } catch (e: CancellationException) {
+                // Stopped by the user: make sure nothing keeps running in the background.
+                stopNative(eng); closeEngine()
+                throw e
+            } catch (e: IOException) {
+                throw e
+            } catch (t: Throwable) {
+                closeEngine()
+                throw IOException("Comet AI stopped working. Try again.")
             }
             scheduleRelease()
             sb.toString().trim()

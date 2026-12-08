@@ -111,9 +111,9 @@ fun HomePage(
             item {
                 Text(
                     if (isolated) {
-                        "Comet won't save history, cookies or site data from incognito tabs. They are wiped when the last one closes."
+                        "Incognito tabs don't save history or cookies."
                     } else {
-                        "Comet won't save history from incognito tabs. This device's WebView can't keep their cookies separate, so sites may still share cookies with your normal tabs."
+                        "Incognito tabs don't save history."
                     },
                     color = cs.onSurfaceVariant,
                     fontSize = 15.sp,

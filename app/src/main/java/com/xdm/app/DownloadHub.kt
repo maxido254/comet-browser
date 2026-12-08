@@ -93,6 +93,7 @@ object DownloadHub {
     fun resumeInterrupted() {
         val ids = interrupted.toList()
         interrupted.clear()
+        if (ids.isNotEmpty()) Background.nudge(appCtx)
         ids.forEach { id -> if (_items.value.any { it.id == id && it.state == State.PAUSED }) resume(id) }
     }
 

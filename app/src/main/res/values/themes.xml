@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Shown by the system while Comet starts. White, no icon: the Compose splash draws the logo. -->
+    <!-- Shown by the system while Comet starts. Dark, no icon: the Compose splash draws the logo. -->
     <style name="Theme.Comet.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/comet_white</item>
+        <item name="windowSplashScreenBackground">@color/comet_space</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_empty</item>
         <item name="postSplashScreenTheme">@style/Theme.Comet</item>
     </style>
 
-    <style name="Theme.Comet" parent="@android:style/Theme.Material.NoActionBar" />
+    <style name="Theme.Comet" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/comet_space</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

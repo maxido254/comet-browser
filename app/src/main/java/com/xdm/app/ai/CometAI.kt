@@ -311,7 +311,7 @@ object AiChat {
                         return@launch
                     }
                     val idx = messages.size
-                    messages.add(AiMsg("assistant", "\u2026"))
+                    messages.add(AiMsg("assistant", "Getting ready\u2026"))
                     try {
                         val answer = LocalAi.ask(localPrompt(snapshot, system)) { part ->
                             if (id == seq && idx < messages.size) messages[idx] = AiMsg("assistant", part)
@@ -337,13 +337,16 @@ object AiChat {
 
     /** The small on-phone model gets everything in one text prompt: instructions, recent turns, the new question. */
     private fun localPrompt(h: List<AiMsg>, system: String): String {
-        // The small model can only read a limited amount at once, so everything is trimmed to fit.
-        val budget = if (LocalAi.isBig()) 7000 else 3000
-        val sb = StringBuilder(system.take(budget / 2)).append("\n\n")
-        h.dropLast(1).takeLast(3).forEach {
-            sb.append(if (it.role == "user") "User: " else "Comet AI: ").append(it.text.take(budget / 8)).append("\n")
+        // The on-phone model reads only a limited amount at once, so everything is trimmed to fit.
+        val budget = if (LocalAi.isBig()) 4500 else 2400
+        val sb = StringBuilder()
+        sb.append("<|im_start|>system\n").append(system.take(budget / 2)).append("<|im_end|>\n")
+        h.dropLast(1).takeLast(2).forEach {
+            sb.append(if (it.role == "user") "<|im_start|>user\n" else "<|im_start|>assistant\n")
+                .append(it.text.take(budget / 8)).append("<|im_end|>\n")
         }
-        sb.append("User: ").append((h.lastOrNull()?.text ?: "").take(budget / 3)).append("\nComet AI:")
+        sb.append("<|im_start|>user\n").append((h.lastOrNull()?.text ?: "").take(budget / 3)).append("<|im_end|>\n")
+        sb.append("<|im_start|>assistant\n")
         return sb.toString()
     }
 

@@ -61,7 +61,7 @@ class BrowserHost(val activity: ComponentActivity) {
             warnedNoIsolation = true
             Toast.makeText(
                 activity,
-                "This device's WebView can't separate incognito cookies. History is still not saved.",
+                "History is not saved.",
                 Toast.LENGTH_LONG,
             ).show()
         }

@@ -25,16 +25,28 @@ object Library {
         history.addAll(read("history"))
         if (prefs.contains("shortcuts")) {
             shortcuts.addAll(read("shortcuts"))
+            // One-time update of the default shortcuts: Gmail out, Internet Archive and MP4Moviez in.
+            if (!prefs.getBoolean("shortcuts_v2", false)) {
+                shortcuts.removeAll { hostOf(it.url) == "mail.google.com" }
+                listOf(
+                    Entry("Internet Archive", "https://archive.org/"),
+                    Entry("MP4Moviez", "https://mp4moviez.in/"),
+                ).forEach { d -> if (shortcuts.none { hostOf(it.url) == hostOf(d.url) }) shortcuts.add(d) }
+                write("shortcuts", shortcuts)
+                prefs.edit().putBoolean("shortcuts_v2", true).apply()
+            }
         } else {
             shortcuts.addAll(
                 listOf(
-                    Entry("Gmail", "https://mail.google.com/"),
                     Entry("YouTube", "https://m.youtube.com/"),
                     Entry("Reddit", "https://www.reddit.com/"),
                     Entry("X", "https://x.com/"),
+                    Entry("Internet Archive", "https://archive.org/"),
+                    Entry("MP4Moviez", "https://mp4moviez.in/"),
                 )
             )
             write("shortcuts", shortcuts)
+            prefs.edit().putBoolean("shortcuts_v2", true).apply()
         }
     }
 

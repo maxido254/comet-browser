@@ -222,19 +222,18 @@ private const val BIG_MODEL =
 @Composable
 private fun LocalSetup() {
     val cs = MaterialTheme.colorScheme
-    var big by remember { mutableStateOf(true) }
+    var big by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (LocalAi.present) {
             Text("Comet AI is installed (${LocalAi.sizeText()}) and works offline.", fontWeight = FontWeight.Medium)
             OutlinedButton(onClick = { LocalAi.delete() }, enabled = !LocalAi.busy) { Text("Remove from this phone") }
         } else {
             Text(
-                "Comet AI runs on your phone, so it works without internet and your questions stay private. " +
-                    "Download it once, then use it any time.",
-                fontSize = 14.sp, lineHeight = 20.sp,
+                "Comet AI works offline after the download.",
+                fontSize = 15.sp,
             )
-            ChoiceCard("Better", "1.6 GB", "Smarter, fuller answers. Best for phones with 4 GB RAM or more.", big, !LocalAi.busy) { big = true }
-            ChoiceCard("Small", "550 MB", "Faster and uses less data. Answers are more basic.", !big, !LocalAi.busy) { big = false }
+            ChoiceCard("Small", "550 MB", "Faster, uses less data", !big, !LocalAi.busy) { big = false }
+            ChoiceCard("Better", "1.6 GB", "Smarter, needs a stronger phone", big, !LocalAi.busy) { big = true }
             Button(
                 onClick = {
                     val url = if (big) BIG_MODEL else SMALL_MODEL
@@ -245,8 +244,6 @@ private fun LocalSetup() {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (LocalAi.note.startsWith("Paused") || LocalAi.note.contains("continue")) "Continue download" else "Download") }
             if (LocalAi.busy) OutlinedButton(onClick = { LocalAi.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Pause") }
-            Text("If the connection drops, tap Download again and it continues where it stopped. It keeps going if you leave the app.",
-                fontSize = 13.sp, color = cs.onSurfaceVariant, lineHeight = 19.sp)
         }
         if (LocalAi.busy) {
             if (LocalAi.progress >= 0f) LinearProgressIndicator(progress = { LocalAi.progress }, modifier = Modifier.fillMaxWidth())
@@ -285,7 +282,7 @@ private fun EmptyState(onPhoto: () -> Unit, onPrompt: (String) -> Unit) {
         CometIcon(Ic.SPARKLE, cs.primary, 44.dp, filled = true)
         Text("Ask Comet AI", fontSize = 26.sp, fontWeight = FontWeight.Medium)
         Text(
-            "Ask a question, or add a photo and ask about it.",
+            "Ask me anything.",
             color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )

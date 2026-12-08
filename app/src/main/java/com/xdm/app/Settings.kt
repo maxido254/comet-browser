@@ -58,7 +58,9 @@ object Settings {
         engineId = prefs.getString("engine", "comet") ?: "comet"
         customTemplate = prefs.getString("custom", "") ?: ""
         suggestions = prefs.getBoolean("suggestions", true)
-        darkPages = prefs.getBoolean("dark", false)
+        darkPages = if (prefs.contains("dark")) prefs.getBoolean("dark", false)
+            else (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
         httpsUpgrade = prefs.getBoolean("https", true)
         adBlock = prefs.getBoolean("adblock", true)
         cosmetic = prefs.getBoolean("cosmetic", true)

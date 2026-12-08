@@ -68,7 +68,9 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 
-private const val CREDITS = "Created and designed by Maxx and Knight"
+private const val CREDITS = "Created by Maxido Studios and Inc 2026"
+private const val SUPPORT_EMAIL = "maxkyle921@gmail.com"
+private const val SUPPORT_WHATSAPP = "+254 115710055"
 
 class MainActivity : ComponentActivity() {
     private lateinit var host: BrowserHost
@@ -76,7 +78,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         val ask = buildList {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             if (Build.VERSION.SDK_INT < 29) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -115,7 +120,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page { BROWSER, TABS, DOWNLOADS, LIBRARY, AI, SETTINGS, ABOUT }
+private enum class Page { BROWSER, TABS, DOWNLOADS, TORRENTS, LIBRARY, AI, SETTINGS, ABOUT }
 
 // ---- splash ------------------------------------------------------------------------------
 
@@ -128,17 +133,24 @@ private fun Splash(onDone: () -> Unit) {
         delay(1900)
         onDone()
     }
-    Box(Modifier.fillMaxSize().background(Color.White).systemBarsPadding()) {
-        Image(
-            painter = painterResource(R.drawable.comet_logo),
-            contentDescription = "Comet",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.62f).alpha(alpha),
-        )
+    Box(Modifier.fillMaxSize().background(Color(0xFF070A11)).systemBarsPadding()) {
+        Column(
+            Modifier.align(Alignment.Center).alpha(alpha),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.comet_emblem),
+                contentDescription = "Comet",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.width(190.dp),
+            )
+            Spacer(Modifier.height(14.dp))
+            Text("Comet", color = Color(0xFFE7EBF3), fontSize = 34.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
+        }
         Text(
             CREDITS,
-            color = Color(0xFF5B6B84),
-            fontSize = 13.sp,
+            color = Color(0xFF6F7B94),
+            fontSize = 12.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp).alpha(alpha),
         )
@@ -164,8 +176,7 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
             title = { Text("Keep downloads running") },
             text = {
                 Text(
-                    "Many phones stop apps in the background to save battery, which pauses downloads. " +
-                        "Allow Comet to run in the background so downloads continue while you use other apps."
+"Allow Comet to keep downloading while you use other apps."
                 )
             },
             confirmButton = {
@@ -179,18 +190,6 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
     SideEffect {
         if (tab.incognito) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    }
-    // Light icons on the status bar while the dark purple incognito look is showing.
-    LaunchedEffect(tab.incognito) {
-        val clear = android.graphics.Color.TRANSPARENT
-        if (tab.incognito) {
-            activity.enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.dark(clear),
-                navigationBarStyle = SystemBarStyle.dark(clear),
-            )
-        } else {
-            activity.enableEdgeToEdge()
-        }
     }
     LaunchedEffect(tab) { finding = false }
 
@@ -231,6 +230,7 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
                 onFinding = { finding = it },
                 onTabs = { page = Page.TABS },
                 onDownloads = { page = Page.DOWNLOADS },
+                onTorrents = { page = Page.TORRENTS },
                 onLibrary = { t -> libraryTab = t; page = Page.LIBRARY },
                 onSettings = { page = Page.SETTINGS },
                 onAbout = { page = Page.ABOUT },
@@ -239,7 +239,8 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
                 onSummarize = { summarize() },
             )
             Page.TABS -> TabsPage(host) { page = Page.BROWSER }
-            Page.DOWNLOADS -> DownloadsPage { page = Page.BROWSER }
+            Page.DOWNLOADS -> DownloadsPage(torrents = false) { page = Page.BROWSER }
+            Page.TORRENTS -> DownloadsPage(torrents = true) { page = Page.BROWSER }
             Page.LIBRARY -> LibraryPage(
                 initialTab = libraryTab,
                 onOpen = { host.go(it); page = Page.BROWSER },
@@ -278,6 +279,7 @@ private fun BrowserPage(
     onFinding: (Boolean) -> Unit,
     onTabs: () -> Unit,
     onDownloads: () -> Unit,
+    onTorrents: () -> Unit,
     onLibrary: (Int) -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
@@ -330,6 +332,7 @@ private fun BrowserPage(
         newTab = { host.newTab() },
         newIncognito = { host.newTab(incognito = true) },
         downloads = onDownloads,
+        torrents = onTorrents,
         history = { onLibrary(1) },
         find = { onFinding(true) },
         shortcut = { Library.toggleShortcut(shortcutTitle(), tab.url) },
@@ -556,10 +559,7 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item {
-            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = onBack) { Text("Back") }
-            }
+            BackBar("Settings", onBack)
         }
 
         item { SectionTitle("Search") }
@@ -590,15 +590,9 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
         item {
             SettingSwitch(
                 "Search suggestions",
-                "Sends what you type to Google. Only used when Google or Comet Search is selected. Never in incognito.",
+                null,
                 Settings.suggestions,
             ) { Settings.suggestions = it; Settings.save() }
-        }
-        item {
-            Text(
-                "Quick searches: type yt, w, gh, maps, img, g or ddg, a space, then your words. Example: yt lofi beats.",
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
 
         item { SectionTitle("Ad blocker") }
@@ -608,12 +602,12 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
             }
         }
         item {
-            SettingSwitch("Hide leftover ad boxes", "Collapses empty banners after their ads are blocked.", Settings.cosmetic) {
+            SettingSwitch("Hide leftover ad boxes", null, Settings.cosmetic) {
                 Settings.cosmetic = it; Settings.save()
             }
         }
         item {
-            SettingSwitch("Update filter lists automatically", "Every 3 days, about 3 MB.", Settings.autoUpdateLists) {
+            SettingSwitch("Update filter lists automatically", null, Settings.autoUpdateLists) {
                 Settings.autoUpdateLists = it; Settings.save()
             }
         }
@@ -643,19 +637,19 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
 
         item { SectionTitle("Home screen") }
         item {
-            SettingSwitch("Top stories", "Shows news from BBC News under your shortcuts.", Settings.newsOn) {
+            SettingSwitch("Top stories", null, Settings.newsOn) {
                 Settings.newsOn = it; Settings.save()
             }
         }
 
         item { SectionTitle("Browsing") }
         item {
-            SettingSwitch("Dark pages", "Darkens websites that have no dark mode of their own.", Settings.darkPages) {
+            SettingSwitch("Dark pages", null, Settings.darkPages) {
                 Settings.darkPages = it; Settings.save(); host.applyDarkToAll()
             }
         }
         item {
-            SettingSwitch("Upgrade to https", "Opens http links securely when the site supports it.", Settings.httpsUpgrade) {
+            SettingSwitch("Upgrade to https", null, Settings.httpsUpgrade) {
                 Settings.httpsUpgrade = it; Settings.save()
             }
         }
@@ -664,13 +658,34 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
         item {
             SettingSwitch(
                 "Auto-tune connections",
-                "Starts with a few connections and adds more while speed keeps rising, then stops at the best point.",
+                null,
                 Settings.autoTune,
             ) { Settings.autoTune = it; Settings.save() }
         }
         item {
+            val maxActive by DownloadHub.maxActive.collectAsState()
+            var slots by remember(maxActive) { mutableFloatStateOf(maxActive.toFloat()) }
             Column {
-                Text("Most connections per download: ${connections.toInt()}")
+                Text("Downloads at the same time: ${slots.toInt()}")
+                Slider(
+                    value = slots,
+                    onValueChange = { slots = it },
+                    onValueChangeFinished = { DownloadHub.setMaxActive(slots.toInt()) },
+                    valueRange = 1f..8f,
+                    steps = 6,
+                )
+            }
+        }
+        item {
+            val bgCtx = LocalContext.current
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Keep downloading in the background", modifier = Modifier.weight(1f))
+                TextButton(onClick = { Background.openExemption(bgCtx) }) { Text("Allow") }
+            }
+        }
+        item {
+            Column {
+                Text("Connections per download: ${connections.toInt()}")
                 Slider(
                     value = connections,
                     onValueChange = { connections = it },
@@ -691,93 +706,93 @@ private fun AboutPage(onBack: () -> Unit) {
     val version = remember {
         try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
     }
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            shape = RoundedCornerShape(24.dp),
+    fun open(uri: String) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) { }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Box(Modifier.padding(horizontal = 16.dp)) { BackBar("About", onBack) }
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
             Image(
-                painter = painterResource(R.drawable.comet_logo),
+                painter = painterResource(R.drawable.comet_emblem),
                 contentDescription = "Comet",
-                modifier = Modifier.padding(24.dp).width(220.dp),
+                modifier = Modifier.width(170.dp),
             )
+            Spacer(Modifier.height(12.dp))
+            Text("Comet", style = MaterialTheme.typography.headlineMedium)
+            if (version.isNotEmpty()) {
+                Text("Version $version", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(28.dp))
+            Text(CREDITS, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(20.dp))
+            TextButton(onClick = { open("mailto:$SUPPORT_EMAIL") }) { Text(SUPPORT_EMAIL) }
+            TextButton(onClick = { open("https://wa.me/254115710055") }) { Text("WhatsApp support  $SUPPORT_WHATSAPP") }
         }
-        Spacer(Modifier.height(24.dp))
-        Text("Comet", style = MaterialTheme.typography.headlineMedium)
-        if (version.isNotEmpty()) Text("Version $version", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(16.dp))
-        Text(
-            CREDITS,
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(32.dp))
-        Button(onClick = onBack) { Text("Back to browser") }
+    }
+}
+
+/** A title with a back arrow, used at the top of full-screen pages. */
+@Composable
+private fun BackBar(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTap(onClick = onBack) { CometIcon(Ic.BACK, MaterialTheme.colorScheme.onSurface, 24.dp) }
+        Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 4.dp))
     }
 }
 
 // ---- downloads ---------------------------------------------------------------------------
 
 @Composable
-private fun DownloadsPage(onBack: () -> Unit) {
-    val items by DownloadHub.items.collectAsState()
-    val maxActive by DownloadHub.maxActive.collectAsState()
+private fun DownloadsPage(torrents: Boolean, onBack: () -> Unit) {
+    val all by DownloadHub.items.collectAsState()
+    val items = all.filter { (it.kind == DownloadHub.Kind.TORRENT) == torrents }
     var link by remember { mutableStateOf("") }
-    var connections by remember { mutableFloatStateOf(Settings.defaultConnections.toFloat()) }
-    var slots by remember(maxActive) { mutableFloatStateOf(maxActive.toFloat()) }
-
     val pickTorrent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) DownloadHub.addTorrentFromUri(uri)
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Downloads", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onBack) { Text("Back to browser") }
-                }
+                BackBar(if (torrents) "Torrents" else "Downloads", onBack)
                 OutlinedTextField(
                     value = link,
                     onValueChange = { link = it },
-                    label = { Text("Link, magnet or .torrent link") },
+                    label = { Text(if (torrents) "Magnet link" else "Paste a link") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                )
-                Text("Connections per download (up to): ${connections.toInt()}")
-                Slider(value = connections, onValueChange = { connections = it }, valueRange = 1f..32f)
-                Text("Downloads at the same time: ${slots.toInt()}")
-                Slider(
-                    value = slots,
-                    onValueChange = { slots = it },
-                    onValueChangeFinished = { DownloadHub.setMaxActive(slots.toInt()) },
-                    valueRange = 1f..8f,
-                    steps = 6,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { DownloadHub.add(link, connections.toInt()); link = "" },
+                        onClick = { DownloadHub.add(link, Settings.defaultConnections); link = "" },
+                        enabled = link.isNotBlank(),
                         modifier = Modifier.weight(1f),
                     ) { Text("Download") }
-                    OutlinedButton(
-                        onClick = { pickTorrent.launch(arrayOf("*/*")) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Open .torrent file") }
+                    if (torrents) {
+                        OutlinedButton(
+                            onClick = { pickTorrent.launch(arrayOf("*/*")) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Open file") }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { DownloadHub.pauseAll() }) { Text("Pause all") }
                     TextButton(onClick = { DownloadHub.resumeAll() }) { Text("Resume all") }
-                    TextButton(onClick = { DownloadHub.clearFinished() }) { Text("Clear finished") }
+                    TextButton(onClick = { DownloadHub.clearFinished() }) { Text("Clear") }
                 }
             }
         }
         items(items.reversed(), key = { it.id }) { DownloadRow(it) }
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
@@ -785,7 +800,6 @@ private fun DownloadsPage(onBack: () -> Unit) {
 private fun DownloadRow(item: DownloadHub.Item) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val ext = com.xdm.app.engine.FileTypes.extOf(item.name)
-    val risky = com.xdm.app.engine.FileTypes.isRisky(ext)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
@@ -798,21 +812,16 @@ private fun DownloadRow(item: DownloadHub.Item) {
             val left = if (item.etaSec >= 0) " \u00b7 " + Notifier.formatEta(item.etaSec) else ""
             Text(
                 when (item.state) {
-                    DownloadHub.State.QUEUED -> "Waiting in queue"
+                    DownloadHub.State.QUEUED -> "Waiting"
                     DownloadHub.State.PAUSED -> "Paused \u00b7 ${size(item.done)} of ${size(item.total)}"
-                    DownloadHub.State.SAVING -> "Saving to ${Storage.WHERE}\u2026"
-                    DownloadHub.State.DONE -> "Saved in ${item.savedWhere ?: Storage.WHERE}"
+                    DownloadHub.State.SAVING -> "Saving\u2026"
+                    DownloadHub.State.DONE -> size(item.total)
                     DownloadHub.State.FAILED -> "Stopped"
                     else -> "${size(item.done)} of ${size(item.total)} \u00b7 ${size(item.speed)}/s$left$peers"
                 },
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (risky) {
-                Text(
-                    "This kind of file can install or run programs. Only open it if you trust where it came from.",
-                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-                )
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (item.state) {
                     DownloadHub.State.RUNNING, DownloadHub.State.QUEUED ->
@@ -821,7 +830,7 @@ private fun DownloadRow(item: DownloadHub.Item) {
                         if (item.source.isNotEmpty()) {
                             TextButton(onClick = { DownloadHub.resume(item.id) }) { Text("Resume") }
                         }
-                    DownloadHub.State.SAVING -> Text("Saving", modifier = Modifier.padding(horizontal = 12.dp))
+                    DownloadHub.State.SAVING -> Unit
                     DownloadHub.State.DONE -> {
                         if (item.savedUri != null) {
                             TextButton(onClick = {
@@ -836,8 +845,6 @@ private fun DownloadRow(item: DownloadHub.Item) {
                                     android.widget.Toast.makeText(ctx, "No app can open this file", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }) { Text("Open") }
-                        } else {
-                            Text("Finished", modifier = Modifier.padding(horizontal = 12.dp))
                         }
                     }
                 }

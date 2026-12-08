@@ -249,6 +249,7 @@ class MenuActions(
     val newTab: () -> Unit,
     val newIncognito: () -> Unit,
     val downloads: () -> Unit,
+    val torrents: () -> Unit,
     val history: () -> Unit,
     val find: () -> Unit,
     val shortcut: () -> Unit,
@@ -309,7 +310,7 @@ fun MenuSheet(visible: Boolean, s: MenuState, a: MenuActions, onDismiss: () -> U
                         SheetIcon(Ic.SHARE, "Share", !s.isStart) { act(a.share) }
                     }
                     HorizontalDivider(color = cs.outlineVariant)
-                    MenuRow(Ic.SPARKLE, "Comet AI", "Ask a question or add a photo") { act(a.askAi) }
+                    MenuRow(Ic.SPARKLE, "Comet AI", null) { act(a.askAi) }
                     MenuRow(Ic.SPARKLE, "Summarize this page", null, enabled = !s.isStart) { act(a.summarize) }
                     HorizontalDivider(color = cs.outlineVariant)
                     MenuRow(Ic.PLUS, "New tab") { act(a.newTab) }
@@ -318,6 +319,7 @@ fun MenuSheet(visible: Boolean, s: MenuState, a: MenuActions, onDismiss: () -> U
                         Ic.DOWNLOAD, "Downloads",
                         if (s.downloads > 0) "${s.downloads} in progress" else null,
                     ) { act(a.downloads) }
+                    MenuRow(Ic.DOWNLOAD, "Torrents") { act(a.torrents) }
                     MenuRow(Ic.CLOCK, "History") { act(a.history) }
                     MenuRow(Ic.SEARCH, "Find in page", null, enabled = !s.isStart) { act(a.find) }
                     MenuRow(

@@ -24,6 +24,12 @@ object Background {
         askNow = true
     }
 
+    /** Downloads were stopped by the phone: ask again, even if the question was dismissed before. */
+    fun nudge(ctx: Context) {
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) askNow = true
+    }
+
     fun markAsked(ctx: Context) {
         ctx.getSharedPreferences("comet_bg", Context.MODE_PRIVATE).edit().putBoolean("asked", true).apply()
         askNow = false
