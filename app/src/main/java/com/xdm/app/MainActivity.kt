@@ -69,6 +69,7 @@ import java.io.File
 import java.util.Locale
 
 private const val CREDITS = "Created by Maxido Studios and Inc 2026"
+private const val SPLASH_CREDIT = "Created and designed by Maxx and Knight"
 private const val SUPPORT_EMAIL = "maxkyle921@gmail.com"
 private const val SUPPORT_WHATSAPP = "+254 115710055"
 
@@ -148,7 +149,7 @@ private fun Splash(onDone: () -> Unit) {
             Text("Comet", color = Color(0xFFE7EBF3), fontSize = 34.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
         }
         Text(
-            CREDITS,
+            SPLASH_CREDIT,
             color = Color(0xFF6F7B94),
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
