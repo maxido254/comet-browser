@@ -316,9 +316,13 @@ object AiChat {
 
     /** The small on-phone model gets everything in one text prompt: instructions, recent turns, the new question. */
     private fun localPrompt(h: List<AiMsg>, system: String): String {
-        val sb = StringBuilder(system).append("\n\n")
-        h.dropLast(1).takeLast(6).forEach { sb.append(if (it.role == "user") "User: " else "Comet AI: ").append(it.text.take(1500)).append("\n") }
-        sb.append("User: ").append(h.lastOrNull()?.text ?: "").append("\nComet AI:")
+        // The small model can only read a limited amount at once, so everything is trimmed to fit.
+        val budget = if (LocalAi.isBig()) 7000 else 3000
+        val sb = StringBuilder(system.take(budget / 2)).append("\n\n")
+        h.dropLast(1).takeLast(3).forEach {
+            sb.append(if (it.role == "user") "User: " else "Comet AI: ").append(it.text.take(budget / 8)).append("\n")
+        }
+        sb.append("User: ").append((h.lastOrNull()?.text ?: "").take(budget / 3)).append("\nComet AI:")
         return sb.toString()
     }
 

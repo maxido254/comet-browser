@@ -204,6 +204,11 @@ fun AiSetup(modifier: Modifier = Modifier) {
     }
 }
 
+private const val SMALL_MODEL =
+    "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"
+private const val BIG_MODEL =
+    "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task"
+
 @Composable
 private fun LocalSetup() {
     val cs = MaterialTheme.colorScheme
@@ -220,11 +225,25 @@ private fun LocalSetup() {
             Text("Model installed (${LocalAi.sizeText()}).", fontWeight = FontWeight.Medium)
             OutlinedButton(onClick = { LocalAi.delete() }, enabled = !LocalAi.busy) { Text("Remove model") }
         } else {
-            Text("Install the model once (about 1 GB, use Wi-Fi):", fontWeight = FontWeight.Medium)
+            Text("Install a model once. If the connection drops, tap Download again and it continues where it stopped.", fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { Settings.aiModelUrl = SMALL_MODEL; Settings.save(); LocalAi.download(SMALL_MODEL, "") },
+                    enabled = !LocalAi.busy,
+                ) { Text("Small \u00b7 550 MB") }
+                Button(
+                    onClick = { Settings.aiModelUrl = BIG_MODEL; Settings.save(); LocalAi.download(BIG_MODEL, "") },
+                    enabled = !LocalAi.busy,
+                ) { Text("Better \u00b7 1.6 GB") }
+            }
+            Text(
+                "Small answers fast and uses little data, but is basic. Better is smarter and gives fuller answers. Both are Qwen 2.5 models (Apache 2.0).",
+                fontSize = 13.sp, color = cs.onSurfaceVariant, lineHeight = 19.sp,
+            )
             OutlinedTextField(
                 value = Settings.aiModelUrl,
                 onValueChange = { Settings.aiModelUrl = it.trim(); Settings.save() },
-                label = { Text("Model file address (.task)") },
+                label = { Text("Or another model address (.task)") },
                 singleLine = true,
                 supportingText = { Text("A direct https link to a MediaPipe LLM model file (.task), for example one from huggingface.co/litert-community.") },
                 modifier = Modifier.fillMaxWidth(),
@@ -241,7 +260,7 @@ private fun LocalSetup() {
                 Button(
                     onClick = { LocalAi.download(Settings.aiModelUrl, Settings.aiHfToken) },
                     enabled = !LocalAi.busy && Settings.aiModelUrl.isNotBlank(),
-                ) { Text("Download") }
+                ) { Text("Download / continue") }
                 OutlinedButton(onClick = { picker.launch("*/*") }, enabled = !LocalAi.busy) { Text("Import file") }
                 if (LocalAi.busy) OutlinedButton(onClick = { LocalAi.cancel() }) { Text("Cancel") }
             }

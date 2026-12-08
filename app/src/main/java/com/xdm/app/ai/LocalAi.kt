@@ -54,6 +54,9 @@ object LocalAi {
         present = file.exists() && file.length() > 0
     }
 
+    /** True when the installed model is the bigger one, which can take longer questions. */
+    fun isBig(): Boolean = present && file.length() > 1_000_000_000L
+
     fun sizeText(): String = if (present) "%.1f GB".format(file.length() / 1e9) else ""
 
     fun delete() {
@@ -102,18 +105,28 @@ object LocalAi {
             try {
                 withContext(Dispatchers.IO) {
                     val tmp = File(file.parentFile, "download.part")
+                    val marker = File(file.parentFile, "download.part.url")
+                    // Keep a half-finished download so a dropped connection continues instead of starting over.
+                    if (tmp.exists() && (!marker.exists() || marker.readText() != url)) tmp.delete()
+                    marker.writeText(url)
+                    val have = if (tmp.exists()) tmp.length() else 0L
                     val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
                     val req = Request.Builder().url(url).apply {
                         if (token.isNotBlank() && url.contains("huggingface.co")) header("Authorization", "Bearer $token")
+                        if (have > 0) header("Range", "bytes=$have-")
                     }.build()
                     client.newCall(req).execute().use { r ->
                         if (r.code == 401 || r.code == 403) throw IOException("This model needs a login. Add your Hugging Face token, or import the file instead.")
+                        if (r.code == 416) return@use // already complete
                         if (!r.isSuccessful) throw IOException("Download failed (HTTP ${r.code})")
-                        val total = r.body!!.contentLength()
+                        val resumed = r.code == 206
+                        if (!resumed && tmp.exists()) tmp.delete()
+                        val start = if (resumed) have else 0L
+                        val total = (r.body!!.contentLength().takeIf { it > 0 } ?: -1L).let { if (it > 0) it + start else -1L }
                         r.body!!.byteStream().use { input ->
-                            tmp.outputStream().use { out ->
+                            java.io.FileOutputStream(tmp, resumed).use { out ->
                                 val buf = ByteArray(256 * 1024)
-                                var done = 0L
+                                var done = start
                                 var lastTick = 0L
                                 while (true) {
                                     val n = input.read(buf)
@@ -124,23 +137,22 @@ object LocalAi {
                                     if (now - lastTick > 500) {
                                         lastTick = now
                                         val p = if (total > 0) done.toFloat() / total else -1f
-                                        withContext(Dispatchers.Main) { progress = p; note = "Downloading… %.0f MB".format(done / 1e6) }
+                                        withContext(Dispatchers.Main) { progress = p; note = "Downloading\u2026 %.0f MB".format(done / 1e6) }
                                     }
                                 }
                             }
                         }
                     }
+                    marker.delete()
                     mutex.withLock { closeEngine() }
                     file.delete()
                     if (!tmp.renameTo(file)) throw IOException("Could not store the model")
                 }
                 present = true; note = "Model ready."
             } catch (e: CancellationException) {
-                File(file.parentFile, "download.part").delete()
-                note = "Cancelled."
+                note = "Paused. Tap Download to continue where it stopped."
             } catch (e: Exception) {
-                File(file.parentFile, "download.part").delete()
-                note = e.message ?: "Download failed."
+                note = (e.message ?: "Download failed.") + " Tap Download to continue where it stopped."
             } finally {
                 busy = false
             }
@@ -167,7 +179,7 @@ object LocalAi {
                 appCtx,
                 LlmInference.LlmInferenceOptions.builder()
                     .setModelPath(file.absolutePath)
-                    .setMaxTokens(2048)
+                    .setMaxTokens(if (file.length() > 1_000_000_000L) 3072 else 1280)
                     .build(),
             ).also { engine = it }
             val sb = StringBuilder()
