@@ -34,7 +34,13 @@ android {
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
+    // Keep the app's own Compose/Lifecycle versions: the AI library must not pull in newer ones.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release") {
+        exclude(group = "androidx.compose.runtime")
+        exclude(group = "androidx.compose.ui")
+        exclude(group = "androidx.compose.foundation")
+        exclude(group = "androidx.lifecycle")
+    }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     implementation(platform("androidx.compose:compose-bom:2024.09.00"))
