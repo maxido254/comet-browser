@@ -16,6 +16,7 @@ object Notifier {
     const val CHANNEL_PROGRESS = "comet_progress"
     const val CHANNEL_DONE = "comet_done"
     const val ACTION_PAUSE_ALL = "com.xdm.app.PAUSE_ALL"
+    const val ACTION_MODEL = "com.xdm.app.MODEL"
 
     fun ensureChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -67,6 +68,20 @@ object Notifier {
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp(ctx))
             .addAction(0, "Pause all", pause)
+            .build()
+    }
+
+    /** Ongoing notification while the on-phone AI model downloads. */
+    fun model(ctx: Context): Notification {
+        val p = com.xdm.app.ai.LocalAi.progress
+        return NotificationCompat.Builder(ctx, CHANNEL_PROGRESS)
+            .setContentTitle("Comet AI model")
+            .setContentText(com.xdm.app.ai.LocalAi.note.ifBlank { "Working\u2026" })
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setProgress(100, if (p >= 0) (p * 100).toInt() else 0, p < 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp(ctx))
             .build()
     }
 

@@ -85,6 +85,8 @@ fun AiPage(autoPick: Boolean, onPickConsumed: () -> Unit, onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var setupDone by remember { mutableStateOf(Settings.aiReady()) }
+    // As soon as the model finishes installing, open the chat.
+    LaunchedEffect(LocalAi.present) { if (LocalAi.present) setupDone = true }
     var input by remember { mutableStateOf(AiChat.takeDraft()) }
     var photo by remember { mutableStateOf<PickedImage?>(null) }
     val listState = rememberLazyListState()
@@ -194,13 +196,8 @@ private fun SetupView(onDone: () -> Unit) {
 /** Where Comet AI runs: on this phone (no key) or online with the user's own key. Used here and in Settings. */
 @Composable
 fun AiSetup(modifier: Modifier = Modifier) {
-    val local = Settings.aiMode == "local"
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = local, onClick = { Settings.aiMode = "local"; Settings.save() }, label = { Text("On this phone") })
-            FilterChip(selected = !local, onClick = { Settings.aiMode = "online"; Settings.save() }, label = { Text("Online (own key)") })
-        }
-        if (local) LocalSetup() else OnlineSetup()
+        LocalSetup()
     }
 }
 
@@ -343,7 +340,6 @@ private fun EmptyState(onPhoto: () -> Unit, onPrompt: (String) -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onPhoto, modifier = Modifier.fillMaxWidth()) { Text("Ask about a photo") }
         OutlinedButton(onClick = { onPrompt("Explain in simple words: ") }, modifier = Modifier.fillMaxWidth()) {
             Text("Explain something simply")
         }
@@ -438,7 +434,6 @@ private fun InputBar(
             }
         }
         Row(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTap(onClick = onPickPhoto) { CometIcon(Ic.PHOTO, cs.onSurfaceVariant, 24.dp) }
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(cs.surfaceVariant)
                     .padding(horizontal = 16.dp, vertical = 12.dp),

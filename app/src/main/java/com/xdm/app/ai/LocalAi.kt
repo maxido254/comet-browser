@@ -159,6 +159,17 @@ object LocalAi {
         }
     }
 
+    /** Keeps the model download running when you leave the app, with a notification showing progress. */
+    private fun keepAlive() {
+        com.xdm.app.Background.maybeAsk(appCtx)
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(
+                appCtx,
+                android.content.Intent(appCtx, com.xdm.app.DownloadService::class.java).setAction(com.xdm.app.Notifier.ACTION_MODEL),
+            )
+        } catch (_: Exception) { }
+    }
+
     private fun closeEngine() {
         try { engine?.close() } catch (_: Exception) { }
         engine = null

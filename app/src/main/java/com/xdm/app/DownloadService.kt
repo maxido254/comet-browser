@@ -12,7 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.sample
+import com.xdm.app.ai.LocalAi
 import kotlinx.coroutines.launch
 
 /**
@@ -27,12 +27,15 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    @OptIn(kotlinx.coroutines.FlowPreview::class)
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A null intent means the system restarted this service after stopping the app. Carry on where it left off.
+        DownloadHub.ensureInit(this)
+        if (intent == null) DownloadHub.resumeInterrupted()
         Notifier.ensureChannels(this)
         if (intent?.action == Notifier.ACTION_PAUSE_ALL) DownloadHub.pauseAll()
 
-        val first = Notifier.progress(this, DownloadHub.items.value)
+        val first = if (intent?.action == Notifier.ACTION_MODEL && LocalAi.busy) Notifier.model(this)
+        else Notifier.progress(this, DownloadHub.items.value)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -54,15 +57,22 @@ class DownloadService : Service() {
             watching = true
             scope.launch {
                 val nm = getSystemService(NotificationManager::class.java)
-                DownloadHub.items.sample(1000).collect { list ->
-                    try {
-                        nm.notify(1, Notifier.progress(this@DownloadService, list))
-                    } catch (_: SecurityException) { }
+                var quiet = 0
+                while (true) {
+                    val list = DownloadHub.items.value
+                    val hubBusy = list.any {
+                        it.state == DownloadHub.State.RUNNING || it.state == DownloadHub.State.QUEUED || it.state == DownloadHub.State.SAVING
+                    }
+                    val note = if (hubBusy || !LocalAi.busy) Notifier.progress(this@DownloadService, list) else Notifier.model(this@DownloadService)
+                    try { nm.notify(1, note) } catch (_: SecurityException) { }
+                    quiet = if (hubBusy || LocalAi.busy) 0 else quiet + 1
+                    if (quiet >= 3) { stopSelf(); break }
+                    kotlinx.coroutines.delay(1000)
                 }
             }
         }
-        // Not sticky: after a crash there is nothing to keep alive, and the user resumes from the app.
-        return START_NOT_STICKY
+        // Sticky: if the phone stops Comet to save memory, the system brings the service back and downloads resume.
+        return START_STICKY
     }
 
     /** Android 15 limits how long a data-sync service may run. Pause cleanly so nothing is lost. */

@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         AdBlocker.init(this)
         Library.init(this)
         DownloadHub.init(this, dir)
+        DownloadHub.resumeInterrupted()
         host = BrowserHost(this)
         if (savedInstanceState == null) host.handleIntent(intent)
         setContent {
@@ -151,6 +152,22 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
     var autoPick by remember { mutableStateOf(false) }
     val tab = host.current
     val activity = LocalContext.current as ComponentActivity
+    if (Background.askNow) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { Background.markAsked(activity) },
+            title = { Text("Keep downloads running") },
+            text = {
+                Text(
+                    "Many phones stop apps in the background to save battery, which pauses downloads. " +
+                        "Allow Comet to run in the background so downloads continue while you use other apps."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { Background.markAsked(activity); Background.openExemption(activity) }) { Text("Allow") }
+            },
+            dismissButton = { TextButton(onClick = { Background.markAsked(activity) }) { Text("Not now") } },
+        )
+    }
 
     // Incognito tabs hide themselves from screenshots and the recent-apps view.
     SideEffect {

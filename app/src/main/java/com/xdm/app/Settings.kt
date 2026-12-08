@@ -67,7 +67,7 @@ object Settings {
         defaultConnections = prefs.getInt("connections", 16).coerceIn(1, 32)
         newsOn = prefs.getBoolean("newsOn", true)
         newsFeed = prefs.getString("newsFeed", "top") ?: "top"
-        aiMode = prefs.getString("aiMode", "local") ?: "local"
+        aiMode = "local"
         aiModelUrl = prefs.getString("aiModelUrl", "") ?: ""
         aiHfToken = Secrets.decrypt(prefs.getString("aiHfToken", "")) ?: ""
         aiProvider = prefs.getString("aiProvider", "anthropic") ?: "anthropic"

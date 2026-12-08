@@ -79,6 +79,23 @@ object DownloadHub {
 
     /** Call once, from MainActivity.onCreate. */
     @OptIn(FlowPreview::class)
+    /** Downloads that were running when the app was last stopped by the system. They continue on their own. */
+    private val interrupted = mutableSetOf<String>()
+
+    /** Starts the hub from the background service, when the system restarts it without the screen. */
+    fun ensureInit(ctx: Context) {
+        if (::appCtx.isInitialized) return
+        Settings.init(ctx)
+        val base = ctx.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: ctx.filesDir
+        init(ctx, File(base, "Comet"))
+    }
+
+    fun resumeInterrupted() {
+        val ids = interrupted.toList()
+        interrupted.clear()
+        ids.forEach { id -> if (_items.value.any { it.id == id && it.state == State.PAUSED }) resume(id) }
+    }
+
     fun init(ctx: Context, downloadDir: File) {
         if (::appCtx.isInitialized) return
         appCtx = ctx.applicationContext
@@ -252,6 +269,7 @@ object DownloadHub {
     }
 
     private fun launchJob(item: Item) {
+        Background.maybeAsk(appCtx)
         try {
             ContextCompat.startForegroundService(appCtx, Intent(appCtx, DownloadService::class.java))
         } catch (_: Exception) {
@@ -309,7 +327,7 @@ object DownloadHub {
     }
 
     private fun stopServiceIfIdle() {
-        if (_items.value.none { it.state == State.RUNNING || it.state == State.QUEUED || it.state == State.SAVING }) {
+        if (!com.xdm.app.ai.LocalAi.busy && _items.value.none { it.state == State.RUNNING || it.state == State.QUEUED || it.state == State.SAVING }) {
             appCtx.stopService(Intent(appCtx, DownloadService::class.java))
         }
     }
@@ -392,6 +410,7 @@ object DownloadHub {
                     hdr?.let { h -> h.keys().forEach { k -> put(k, h.getString(k)) } }
                 }
                 val saved = State.valueOf(o.getString("state"))
+                if (saved == State.RUNNING || saved == State.QUEUED) interrupted.add(o.getString("id"))
                 Item(
                     id = o.getString("id"),
                     source = o.getString("source"),
