@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -197,18 +198,11 @@ private fun SetupView(onDone: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Set up Comet AI", fontSize = 24.sp, fontWeight = FontWeight.Medium)
+        Text("Get Comet AI", fontSize = 24.sp, fontWeight = FontWeight.Medium)
         AiSetup()
-        Button(onClick = onDone, enabled = Settings.aiReady(), modifier = Modifier.fillMaxWidth()) {
-            Text("Save and start")
+        if (Settings.aiReady()) {
+            Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Start chatting") }
         }
-        Text(
-            if (Settings.aiMode == "local") "On-phone mode keeps your questions on this device."
-            else "Online mode sends your questions, photos and page text straight from your phone to the service you choose above, and you pay that service directly.",
-            fontSize = 13.sp,
-            color = cs.onSurfaceVariant,
-            lineHeight = 19.sp,
-        )
     }
 }
 
@@ -228,58 +222,31 @@ private const val BIG_MODEL =
 @Composable
 private fun LocalSetup() {
     val cs = MaterialTheme.colorScheme
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) LocalAi.importFrom(uri)
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "Runs on your phone: no account, no key, and it works offline once the model is installed. Text questions only. " +
-                "A phone-sized model is not as strong as the big online ones, so check important answers.",
-            fontSize = 13.sp, color = cs.onSurfaceVariant, lineHeight = 19.sp,
-        )
+    var big by remember { mutableStateOf(true) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (LocalAi.present) {
-            Text("Model installed (${LocalAi.sizeText()}).", fontWeight = FontWeight.Medium)
-            OutlinedButton(onClick = { LocalAi.delete() }, enabled = !LocalAi.busy) { Text("Remove model") }
+            Text("Comet AI is installed (${LocalAi.sizeText()}) and works offline.", fontWeight = FontWeight.Medium)
+            OutlinedButton(onClick = { LocalAi.delete() }, enabled = !LocalAi.busy) { Text("Remove from this phone") }
         } else {
-            Text("Install a model once. If the connection drops, tap Download again and it continues where it stopped.", fontWeight = FontWeight.Medium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { Settings.aiModelUrl = SMALL_MODEL; Settings.save(); LocalAi.download(SMALL_MODEL, "") },
-                    enabled = !LocalAi.busy,
-                ) { Text("Small \u00b7 550 MB") }
-                Button(
-                    onClick = { Settings.aiModelUrl = BIG_MODEL; Settings.save(); LocalAi.download(BIG_MODEL, "") },
-                    enabled = !LocalAi.busy,
-                ) { Text("Better \u00b7 1.6 GB") }
-            }
             Text(
-                "Small answers fast and uses little data, but is basic. Better is smarter and gives fuller answers. Both are Qwen 2.5 models (Apache 2.0).",
-                fontSize = 13.sp, color = cs.onSurfaceVariant, lineHeight = 19.sp,
+                "Comet AI runs on your phone, so it works without internet and your questions stay private. " +
+                    "Download it once, then use it any time.",
+                fontSize = 14.sp, lineHeight = 20.sp,
             )
-            OutlinedTextField(
-                value = Settings.aiModelUrl,
-                onValueChange = { Settings.aiModelUrl = it.trim(); Settings.save() },
-                label = { Text("Or another model address (.task)") },
-                singleLine = true,
-                supportingText = { Text("A direct https link to a MediaPipe LLM model file (.task), for example one from huggingface.co/litert-community.") },
+            ChoiceCard("Better", "1.6 GB", "Smarter, fuller answers. Best for phones with 4 GB RAM or more.", big, !LocalAi.busy) { big = true }
+            ChoiceCard("Small", "550 MB", "Faster and uses less data. Answers are more basic.", !big, !LocalAi.busy) { big = false }
+            Button(
+                onClick = {
+                    val url = if (big) BIG_MODEL else SMALL_MODEL
+                    Settings.aiModelUrl = url; Settings.save()
+                    LocalAi.download(url, "")
+                },
+                enabled = !LocalAi.busy,
                 modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = Settings.aiHfToken,
-                onValueChange = { Settings.aiHfToken = it.trim(); Settings.save() },
-                label = { Text("Hugging Face token (only if the model needs a login)") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { LocalAi.download(Settings.aiModelUrl, Settings.aiHfToken) },
-                    enabled = !LocalAi.busy && Settings.aiModelUrl.isNotBlank(),
-                ) { Text("Download / continue") }
-                OutlinedButton(onClick = { picker.launch("*/*") }, enabled = !LocalAi.busy) { Text("Import file") }
-                if (LocalAi.busy) OutlinedButton(onClick = { LocalAi.cancel() }) { Text("Cancel") }
-            }
+            ) { Text(if (LocalAi.note.startsWith("Paused") || LocalAi.note.contains("continue")) "Continue download" else "Download") }
+            if (LocalAi.busy) OutlinedButton(onClick = { LocalAi.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Pause") }
+            Text("If the connection drops, tap Download again and it continues where it stopped. It keeps going if you leave the app.",
+                fontSize = 13.sp, color = cs.onSurfaceVariant, lineHeight = 19.sp)
         }
         if (LocalAi.busy) {
             if (LocalAi.progress >= 0f) LinearProgressIndicator(progress = { LocalAi.progress }, modifier = Modifier.fillMaxWidth())
@@ -290,55 +257,19 @@ private fun LocalSetup() {
 }
 
 @Composable
-private fun OnlineSetup() {
-    val modifier = Modifier
-    var showKey by remember { mutableStateOf(false) }
-    val openAi = Settings.aiProvider == "openai"
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Service", fontSize = 14.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = !openAi,
-                onClick = { Settings.setProvider("anthropic") },
-                label = { Text("Anthropic (Claude)") },
-            )
-            FilterChip(
-                selected = openAi,
-                onClick = { Settings.setProvider("openai") },
-                label = { Text("OpenAI-compatible") },
-            )
-        }
-        OutlinedTextField(
-            value = Settings.aiKey,
-            onValueChange = { Settings.aiKey = it.trim(); Settings.save() },
-            label = { Text("API key") },
-            singleLine = true,
-            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = Settings.aiModel,
-            onValueChange = { Settings.aiModel = it.trim(); Settings.save() },
-            label = { Text("Model name") },
-            singleLine = true,
-            supportingText = {
-                Text(
-                    if (openAi) "For example gpt-4o-mini, or any model your service offers. It must accept photos to answer about them."
-                    else "Default is ${Settings.defaultModel("anthropic")}. Change it if your account uses another model."
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (openAi) {
-            OutlinedTextField(
-                value = Settings.aiBase,
-                onValueChange = { Settings.aiBase = it.trim(); Settings.save() },
-                label = { Text("Service address") },
-                singleLine = true,
-                supportingText = { Text("Ends in /v1. Works with OpenAI, OpenRouter, Groq, Ollama and others that copy the OpenAI format.") },
-                modifier = Modifier.fillMaxWidth(),
-            )
+private fun ChoiceCard(title: String, size: String, text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .border(if (selected) 2.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant, shape)
+            .clickable(enabled = enabled, onClick = onClick).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("$title \u00b7 $size", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            Text(text, fontSize = 13.sp, color = cs.onSurfaceVariant, lineHeight = 18.sp)
         }
     }
 }
