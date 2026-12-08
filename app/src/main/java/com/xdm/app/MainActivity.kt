@@ -347,6 +347,8 @@ private fun BrowserPage(
                 },
                 tabCount = host.tabs.size,
                 onTabs = onTabs,
+                loading = tab.progress < 100,
+                onReload = if (tab.isStart) null else ({ tab.reloadOrStop() }),
             )
             if (tab.progress < 100) {
                 LinearProgressIndicator(

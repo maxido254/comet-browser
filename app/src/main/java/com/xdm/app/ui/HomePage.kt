@@ -140,17 +140,7 @@ fun HomePage(
                                         .padding(vertical = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    Box(
-                                        Modifier.size(56.dp).clip(CircleShape).background(tileColor(s.url)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            s.title.firstOrNull()?.uppercase() ?: "?",
-                                            color = Color.White,
-                                            fontSize = 24.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
+                                    SiteIcon(s.url, s.title, 56.dp)
                                     Text(
                                         s.title,
                                         fontSize = 13.sp,

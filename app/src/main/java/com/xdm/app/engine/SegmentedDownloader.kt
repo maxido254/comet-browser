@@ -198,7 +198,7 @@ class SegmentedDownloader {
         val end = minOf(start + chunk, total) - 1
         var pos = start
         var attempt = 0
-        val buf = ByteArray(128 * 1024)
+        val buf = ByteArray(256 * 1024)
         while (pos <= end) {
             currentCoroutineContext().ensureActive()
             // A resolved link can expire; after two failures go back through the original one.
@@ -244,8 +244,8 @@ class SegmentedDownloader {
                 var done = 0L
                 var last = 0L
                 var lastT = System.nanoTime()
-                dest.outputStream().buffered(128 * 1024).use { out ->
-                    val buf = ByteArray(128 * 1024)
+                dest.outputStream().buffered(256 * 1024).use { out ->
+                    val buf = ByteArray(256 * 1024)
                     while (true) {
                         val n = src.read(buf)
                         if (n < 0) break

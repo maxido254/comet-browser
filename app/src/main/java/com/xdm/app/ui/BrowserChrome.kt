@@ -69,6 +69,8 @@ fun AddressBar(
     onGo: () -> Unit,
     tabCount: Int,
     onTabs: () -> Unit,
+    loading: Boolean = false,
+    onReload: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(26.dp)
@@ -104,6 +106,11 @@ fun AddressBar(
                 keyboardActions = KeyboardActions(onGo = { onGo() }),
                 modifier = Modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) },
             )
+        }
+        if (onReload != null && !editing) {
+            IconTap(onClick = onReload) {
+                CometIcon(if (loading) Ic.CLOSE else Ic.RELOAD, cs.onSurfaceVariant, 22.dp)
+            }
         }
         TabCountButton(tabCount, onTabs)
     }

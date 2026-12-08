@@ -58,8 +58,21 @@ object Storage {
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("Could not create the file in Downloads")
         try {
-            resolver.openOutputStream(uri)?.use { out ->
-                f.inputStream().use { it.copyTo(out, 1 shl 20) }
+            // Kernel-level copy: much faster than moving the bytes through the app.
+            resolver.openFileDescriptor(uri, "w")?.use { pfd ->
+                java.io.FileOutputStream(pfd.fileDescriptor).channel.use { out ->
+                    java.io.FileInputStream(f).channel.use { input ->
+                        val size = input.size()
+                        var pos = 0L
+                        while (pos < size) {
+                            val n = input.transferTo(pos, size - pos, out)
+                            if (n <= 0) break
+                            pos += n
+                        }
+                        if (pos < size) throw IOException("Could not finish writing to Downloads")
+                        out.force(false)
+                    }
+                }
             } ?: throw IOException("Could not write to Downloads")
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             resolver.update(uri, done, null, null)
