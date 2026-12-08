@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
         if (ask.isNotEmpty()) requestPermissions(ask.toTypedArray(), 1)
         val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Comet")
         Settings.init(this)
+        com.xdm.app.ai.LocalAi.init(this)
         AdBlocker.init(this)
         Library.init(this)
         DownloadHub.init(this, dir)

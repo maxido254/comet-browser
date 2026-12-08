@@ -281,10 +281,29 @@ object AiChat {
         val id = ++seq
         val snapshot = history()
         val system = systemPrompt()
+        val local = Settings.aiMode == "local"
         job = scope.launch {
             try {
-                val answer = CometAI.complete(snapshot, system)
-                messages.add(AiMsg("assistant", answer))
+                if (local) {
+                    if (image != null) {
+                        messages.add(AiMsg("assistant", "The on-phone model reads text only. Switch Comet AI to Online in settings to ask about photos.", isError = true))
+                        return@launch
+                    }
+                    val idx = messages.size
+                    messages.add(AiMsg("assistant", "\u2026"))
+                    try {
+                        val answer = LocalAi.ask(localPrompt(snapshot, system)) { part ->
+                            if (id == seq && idx < messages.size) messages[idx] = AiMsg("assistant", part)
+                        }
+                        if (idx < messages.size) messages[idx] = AiMsg("assistant", answer.ifBlank { "I couldn't come up with an answer." })
+                    } catch (e: Exception) {
+                        if (idx < messages.size) messages.removeAt(idx)
+                        throw e
+                    }
+                } else {
+                    val answer = CometAI.complete(snapshot, system)
+                    messages.add(AiMsg("assistant", answer))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -295,15 +314,25 @@ object AiChat {
         }
     }
 
+    /** The small on-phone model gets everything in one text prompt: instructions, recent turns, the new question. */
+    private fun localPrompt(h: List<AiMsg>, system: String): String {
+        val sb = StringBuilder(system).append("\n\n")
+        h.dropLast(1).takeLast(6).forEach { sb.append(if (it.role == "user") "User: " else "Comet AI: ").append(it.text.take(1500)).append("\n") }
+        sb.append("User: ").append(h.lastOrNull()?.text ?: "").append("\nComet AI:")
+        return sb.toString()
+    }
+
     private fun history(): List<AiMsg> =
         messages.filter { !it.isError }.takeLast(12).dropWhile { it.role != "user" }
 
     private fun systemPrompt(): String {
         val base = "You are Comet AI, the assistant built into the Comet browser. " +
-            "Answer clearly and briefly in plain text. Short lists are fine. Do not use tables or markdown headings. " +
-            "When the user attaches a photo, look at it and answer about it. " +
+            "Answer questions on any subject, from everyday things to university and college level (science, maths, law, business, medicine, history, computing and more). " +
+            "Give correct, well organised answers in plain text: start with a direct answer, then explain the reasoning, steps or key points, with an example when it helps. " +
+            "When the question looks like an exam or assignment question, answer it fully the way a strong student or lecturer would: define terms, structure the points, and show working for calculations. " +
+            "Do not use tables or markdown headings. " +
             "If you are not sure of something, say so instead of guessing. " +
-            "If asked which model you are, say you are Comet AI and that you run on the model the user picked in settings."
+            "If asked which model you are, say you are Comet AI."
         if (pageText.isBlank()) return base
         return base + "\n\nThe user is reading a web page. Title: " + (pageTitle ?: "") +
             "\nAddress: " + pageUrl +

@@ -35,7 +35,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import com.xdm.app.ai.LocalAi
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -180,7 +182,8 @@ private fun SetupView(onDone: () -> Unit) {
             Text("Save and start")
         }
         Text(
-            "Comet AI has no server of its own. It sends your questions, photos and page text straight from your phone to the service you choose above, and you pay that service directly.",
+            if (Settings.aiMode == "local") "On-phone mode keeps your questions on this device."
+            else "Online mode sends your questions, photos and page text straight from your phone to the service you choose above, and you pay that service directly.",
             fontSize = 13.sp,
             color = cs.onSurfaceVariant,
             lineHeight = 19.sp,
@@ -188,9 +191,72 @@ private fun SetupView(onDone: () -> Unit) {
     }
 }
 
-/** Provider, key and model fields. Used here and in Settings. */
+/** Where Comet AI runs: on this phone (no key) or online with the user's own key. Used here and in Settings. */
 @Composable
 fun AiSetup(modifier: Modifier = Modifier) {
+    val local = Settings.aiMode == "local"
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = local, onClick = { Settings.aiMode = "local"; Settings.save() }, label = { Text("On this phone") })
+            FilterChip(selected = !local, onClick = { Settings.aiMode = "online"; Settings.save() }, label = { Text("Online (own key)") })
+        }
+        if (local) LocalSetup() else OnlineSetup()
+    }
+}
+
+@Composable
+private fun LocalSetup() {
+    val cs = MaterialTheme.colorScheme
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) LocalAi.importFrom(uri)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Runs on your phone: no account, no key, and it works offline once the model is installed. Text questions only. " +
+                "A phone-sized model is not as strong as the big online ones, so check important answers.",
+            fontSize = 13.sp, color = cs.onSurfaceVariant, lineHeight = 19.sp,
+        )
+        if (LocalAi.present) {
+            Text("Model installed (${LocalAi.sizeText()}).", fontWeight = FontWeight.Medium)
+            OutlinedButton(onClick = { LocalAi.delete() }, enabled = !LocalAi.busy) { Text("Remove model") }
+        } else {
+            Text("Install the model once (about 1 GB, use Wi-Fi):", fontWeight = FontWeight.Medium)
+            OutlinedTextField(
+                value = Settings.aiModelUrl,
+                onValueChange = { Settings.aiModelUrl = it.trim(); Settings.save() },
+                label = { Text("Model file address (.litertlm)") },
+                singleLine = true,
+                supportingText = { Text("A direct https link to a LiteRT-LM model, for example one from huggingface.co/litert-community.") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = Settings.aiHfToken,
+                onValueChange = { Settings.aiHfToken = it.trim(); Settings.save() },
+                label = { Text("Hugging Face token (only if the model needs a login)") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { LocalAi.download(Settings.aiModelUrl, Settings.aiHfToken) },
+                    enabled = !LocalAi.busy && Settings.aiModelUrl.isNotBlank(),
+                ) { Text("Download") }
+                OutlinedButton(onClick = { picker.launch("*/*") }, enabled = !LocalAi.busy) { Text("Import file") }
+                if (LocalAi.busy) OutlinedButton(onClick = { LocalAi.cancel() }) { Text("Cancel") }
+            }
+        }
+        if (LocalAi.busy) {
+            if (LocalAi.progress >= 0f) LinearProgressIndicator(progress = { LocalAi.progress }, modifier = Modifier.fillMaxWidth())
+            else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (LocalAi.note.isNotEmpty()) Text(LocalAi.note, fontSize = 13.sp, color = cs.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun OnlineSetup() {
+    val modifier = Modifier
     var showKey by remember { mutableStateOf(false) }
     val openAi = Settings.aiProvider == "openai"
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {

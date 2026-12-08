@@ -97,10 +97,12 @@ fun HomePage(
                     Spacer(Modifier.width(8.dp))
                     Text("Ask Comet AI", maxLines = 1)
                 }
+                if (Settings.aiMode != "local") {
                 OutlinedButton(onClick = onAskPhoto, modifier = Modifier.weight(1f)) {
                     CometIcon(Ic.PHOTO, cs.primary, 18.dp)
                     Spacer(Modifier.width(8.dp))
                     Text("Ask with a photo", maxLines = 1)
+                }
                 }
             }
         }
