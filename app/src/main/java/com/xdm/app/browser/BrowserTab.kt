@@ -205,6 +205,7 @@ class BrowserTab(
 
             override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) {
                 blocked = 0
+                applyDesktopViewport(view)
                 videos.clear(); seen.clear()
                 sync(u)
             }
@@ -225,6 +226,7 @@ class BrowserTab(
             override fun onPageFinished(view: WebView, u: String?) {
                 sync(u)
                 AdBlocker.cosmeticScript(pageHost)?.let { view.evaluateJavascript(it, null) }
+                applyDesktopViewport(view)
                 scanSoon(500); scanSoon(3000); scanSoon(8000)
                 // Incognito tabs leave no history behind.
                 if (!incognito && !isStart && url.startsWith("http")) {
@@ -341,7 +343,21 @@ class BrowserTab(
     fun useDesktopSite(on: Boolean) {
         desktop = on
         web.settings.userAgentString = if (on) DESKTOP_UA else mobileUa
-        if (!isStart) web.reload()
+        web.settings.useWideViewPort = true
+        web.settings.loadWithOverviewMode = true
+        // Load the address again instead of reloading, so a cached phone version isn't reused.
+        if (!isStart && url.startsWith("http")) web.loadUrl(url)
+    }
+
+    /** Makes a page lay out at desktop width, the way Chrome's "Desktop site" does. */
+    private fun applyDesktopViewport(view: WebView) {
+        if (!desktop) return
+        view.evaluateJavascript(
+            "(function(){var m=document.querySelector('meta[name=viewport]');" +
+                "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}" +
+                "m.setAttribute('content','width=1280');})()",
+            null,
+        )
     }
 
     // ---- find in page ----
