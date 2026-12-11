@@ -33,27 +33,49 @@ object Blocklist {
     @Volatile var status = ""
     @Volatile var updating = false
 
-    private val hostsLine = Regex("""^(?:0\.0\.0\.0|127\.0\.0\.1)\s+([a-z0-9][a-z0-9._-]*\.[a-z0-9-]+)""")
-    private val adguardRule = Regex("""^\|\|([a-z0-9][a-z0-9._-]*\.[a-z0-9-]+)\^$""")
-    private val adguardAllow = Regex("""^@@\|\|([a-z0-9][a-z0-9._-]*\.[a-z0-9-]+)\^$""")
+    @Volatile private var loaded = false
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "lists").apply { mkdirs() }
 
-    fun load(ctx: Context) {
+    /** Reads the downloaded lists. Slow (hundreds of thousands of lines): never call from the main thread. */
+    @Synchronized fun load(ctx: Context) {
         val b = HashSet<String>(builtin)
         val a = HashSet<String>()
         dir(ctx).listFiles { f -> f.name.endsWith(".txt") }?.forEach { f ->
             try { f.useLines { seq -> seq.forEach { parse(it, b, a) } } } catch (_: Exception) { }
         }
-        blocked = b; allowedByLists = a; count = b.size
+        blocked = b; allowedByLists = a; count = b.size; loaded = true
+    }
+
+    fun ensureLoaded(ctx: Context) { if (!loaded) load(ctx) }
+
+    private fun validHost(h: String): Boolean {
+        if (h.length < 3 || h.length > 253 || !h.contains('.')) return false
+        for (c in h) if (!(c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '-' || c == '_')) return false
+        return h[0] != '.' && h[0] != '-' && !h.all { it.isDigit() || it == '.' }
     }
 
     private fun parse(raw: String, b: MutableSet<String>, a: MutableSet<String>) {
         val line = raw.trim().lowercase()
-        if (line.isEmpty() || line[0] == '#' || line[0] == '!') return
-        hostsLine.find(line)?.let { b.add(it.groupValues[1]); return }
-        adguardAllow.matchEntire(line)?.let { a.add(it.groupValues[1]); return }
-        adguardRule.matchEntire(line)?.let { if (!it.groupValues[1].all { c -> c.isDigit() || c == '.' }) b.add(it.groupValues[1]) }
+        if (line.isEmpty()) return
+        val c0 = line[0]
+        if (c0 == '#' || c0 == '!') return
+        if (c0 == '0' || c0 == '1') { // hosts format: "0.0.0.0 host"
+            val sp = line.indexOfFirst { it == ' ' || it == '\t' }
+            if (sp > 0) {
+                val ip = line.substring(0, sp)
+                if (ip == "0.0.0.0" || ip == "127.0.0.1") {
+                    val rest = line.substring(sp).trim()
+                    val h = rest.takeWhile { it != ' ' && it != '\t' && it != '#' }
+                    if (validHost(h)) b.add(h)
+                }
+            }
+            return
+        }
+        if (line.endsWith("^")) { // AdGuard style: ||host^ and @@||host^
+            if (line.startsWith("@@||")) { val h = line.substring(4, line.length - 1); if (validHost(h)) a.add(h) }
+            else if (line.startsWith("||")) { val h = line.substring(2, line.length - 1); if (validHost(h)) b.add(h) }
+        }
     }
 
     /** True when [name] (or a parent name) is on a list and the person has not allowed it. */

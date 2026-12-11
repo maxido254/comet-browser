@@ -49,7 +49,8 @@ class KLiteVpnService : VpnService() {
 
     private fun startVpn() {
         if (running) return
-        Blocklist.load(this)
+        // Loading the big lists takes seconds, so do it off the main thread; the built-in names work meanwhile.
+        Thread { Blocklist.ensureLoaded(this) }.start()
         val b = Builder()
             .setSession("K-Lite")
             .setMtu(1500)

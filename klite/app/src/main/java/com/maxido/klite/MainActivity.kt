@@ -45,7 +45,7 @@ class MainActivity : Activity() {
         Prefs.init(this)
         regular = resources.getFont(R.font.poppins_regular)
         medium = resources.getFont(R.font.poppins_medium)
-        Blocklist.load(this)
+        thread { Blocklist.ensureLoaded(this) }
         if (savedInstanceState == null) showSplash() else showMain()
         // Refresh the lists in the background when they are older than three days.
         if (System.currentTimeMillis() - Prefs.listsUpdated > 3L * 24 * 3600 * 1000) thread { Blocklist.update(this) }
