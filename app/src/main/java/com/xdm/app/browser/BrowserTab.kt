@@ -207,7 +207,7 @@ class BrowserTab(
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (!request.isForMainFrame && AdBlocker.shouldBlock(request.url.host, pageHost)) {
+                if (!request.isForMainFrame && AdBlocker.shouldBlock(request.url.toString(), request.url.host, pageHost)) {
                     view.post { blocked++ }
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }

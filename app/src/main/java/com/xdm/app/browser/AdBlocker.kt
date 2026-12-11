@@ -39,11 +39,51 @@ object AdBlocker {
     @Volatile var enabled = true
     @Volatile var cosmetic = true
 
+    private const val T_SCRIPT = 1
+    private const val T_IMAGE = 2
+    private const val T_CSS = 4
+    private const val T_MEDIA = 8
+    private const val T_FONT = 16
+
+    /** A filter that looks at the whole address (path and all), not only the host. */
+    private class UrlRule(
+        val pattern: String, val hostAnchor: Boolean, val startAnchor: Boolean, val endAnchor: Boolean,
+        val party: Int, val types: Int, val domains: List<String>, val notDomains: List<String>,
+    ) {
+        private val regex: Regex by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val sb = StringBuilder()
+            if (hostAnchor) sb.append("^[a-z0-9+.-]+://(?:[^/?#]*\\.)?") else if (startAnchor) sb.append("^")
+            for (c in pattern) when (c) {
+                '*' -> sb.append(".*")
+                '^' -> sb.append("(?:[^\\w\\-.%]|$)")
+                else -> sb.append(Regex.escape(c.toString()))
+            }
+            if (endAnchor) sb.append("$")
+            Regex(sb.toString())
+        }
+
+        fun matches(url: String, inferred: Int, third: Boolean, pageHost: String?): Boolean {
+            if (types != 0 && (types and inferred) == 0) return false
+            if (party == 1 && !third) return false
+            if (party == 2 && third) return false
+            if (domains.isNotEmpty() || notDomains.isNotEmpty()) {
+                val ph = pageHost ?: return false
+                if (notDomains.any { ph == it || ph.endsWith(".$it") }) return false
+                if (domains.isNotEmpty() && domains.none { ph == it || ph.endsWith(".$it") }) return false
+            }
+            return regex.containsMatchIn(url)
+        }
+    }
+
     private class Rules(
         val blockAll: Set<String>,
         val blockThird: Set<String>,
         val allow: Set<String>,
-        val script: String,
+        val css: String,
+        val urlBlock: Map<String, List<UrlRule>>,
+        val urlAllow: Map<String, List<UrlRule>>,
+        val hostCss: Map<String, List<String>>,
+        val hostCssOff: Map<String, Set<String>>,
     )
 
     private val builtin = setOf(
@@ -62,7 +102,7 @@ object AdBlocker {
         "clickadu.com", "richpush.co", "pushame.com", "monetag.com", "a-ads.com", "bidvertiser.com",
     )
 
-    @Volatile private var rules = Rules(builtin, emptySet(), emptySet(), "")
+    @Volatile private var rules = Rules(builtin, emptySet(), emptySet(), "", emptyMap(), emptyMap(), emptyMap(), emptyMap())
 
     /** Sites where blocking is switched off. Compose-visible; [siteAllowSnap] is the thread-safe copy. */
     val siteAllow = mutableStateListOf<String>()
@@ -78,6 +118,8 @@ object AdBlocker {
         "easyprivacy" to "https://easylist.to/easylist/easyprivacy.txt",
         "peterlowe" to "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
         "adguard-dns" to "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+        "ublock" to "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+        "ublock-unbreak" to "https://ublockorigin.github.io/uAssets/filters/unbreak.txt",
     )
 
     private val domainRule = Regex("""^\|\|([a-z0-9][a-z0-9.-]*\.[a-z0-9-]+)\^(?:\$(.+))?$""")
@@ -127,7 +169,7 @@ object AdBlocker {
 
     // ---- blocking ----------------------------------------------------------------------
 
-    fun shouldBlock(host: String?, pageHost: String?): Boolean {
+    fun shouldBlock(url: String, host: String?, pageHost: String?): Boolean {
         if (!enabled || host == null) return false
         if (isAllowed(pageHost)) return false
         val r = rules
@@ -144,13 +186,73 @@ object AdBlocker {
             if (p in r.blockThird && isThirdParty(h, pageHost)) return true
             p = p.substringAfter('.')
         }
-        return false
+        if (r.urlBlock.isEmpty()) return false
+        // Rules that look at the whole address (paths, file types, which page asked).
+        val lower = url.lowercase()
+        val tokens = tokensOf(lower)
+        val inferred = inferType(lower)
+        val third = isThirdParty(h, pageHost)
+        val ph = pageHost?.lowercase()
+        var hit = false
+        for (t in tokens) {
+            val list = r.urlBlock[t] ?: continue
+            if (list.any { it.matches(lower, inferred, third, ph) }) { hit = true; break }
+        }
+        if (!hit) return false
+        for (t in tokens) {
+            val list = r.urlAllow[t] ?: continue
+            if (list.any { it.matches(lower, inferred, third, ph) }) return false
+        }
+        return true
+    }
+
+    private fun tokensOf(lowerUrl: String): List<String> {
+        val out = LinkedHashSet<String>()
+        var i = 0
+        val n = lowerUrl.length
+        while (i < n) {
+            if (lowerUrl[i].isLetterOrDigit() && lowerUrl[i].code < 128) {
+                var j = i
+                while (j < n && lowerUrl[j].isLetterOrDigit() && lowerUrl[j].code < 128) j++
+                if (j - i >= 3) out.add(lowerUrl.substring(i, j))
+                i = j
+            } else i++
+        }
+        return out.toList()
+    }
+
+    private fun inferType(lowerUrl: String): Int {
+        val path = lowerUrl.substringBefore('?').substringBefore('#')
+        return when (path.substringAfterLast('.', "")) {
+            "js", "mjs" -> T_SCRIPT
+            "css" -> T_CSS
+            "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "avif", "bmp" -> T_IMAGE
+            "mp4", "webm", "m4v", "mp3", "m4a", "ogg", "m3u8", "ts" -> T_MEDIA
+            "woff", "woff2", "ttf", "otf" -> T_FONT
+            else -> 0
+        }
     }
 
     /** JavaScript that hides leftover ad boxes, or null when there is nothing to do. */
     fun cosmeticScript(pageHost: String?): String? {
         if (!enabled || !cosmetic || isAllowed(pageHost)) return null
-        return rules.script.ifEmpty { null }
+        val r = rules
+        val sb = StringBuilder(r.css)
+        val ph = pageHost?.lowercase()
+        if (ph != null) {
+            val off = HashSet<String>()
+            var p = ph
+            while (p.contains('.')) { r.hostCssOff[p]?.let { off.addAll(it) }; p = p.substringAfter('.') }
+            p = ph
+            while (p.contains('.')) {
+                r.hostCss[p]?.forEach { if (it !in off) sb.append(it).append("{display:none!important}\n") }
+                p = p.substringAfter('.')
+            }
+        }
+        if (sb.isEmpty()) return null
+        return "(function(){try{var s=document.getElementById('__comet_hide');if(!s){s=document.createElement('style');" +
+            "s.id='__comet_hide';(document.head||document.documentElement).appendChild(s);}" +
+            "s.textContent=" + JSONObject.quote(sb.toString()) + ";}catch(e){}})();"
     }
 
     private fun isThirdParty(requestHost: String, pageHost: String?): Boolean {
@@ -168,49 +270,130 @@ object AdBlocker {
 
     // ---- loading lists -----------------------------------------------------------------
 
-    private fun reload() {
+    private class Builder {
         val all = HashSet<String>(builtin)
         val third = HashSet<String>()
         val allow = HashSet<String>()
         val selectors = LinkedHashSet<String>()
+        val urlBlock = HashMap<String, MutableList<UrlRule>>()
+        val urlAllow = HashMap<String, MutableList<UrlRule>>()
+        val hostCss = HashMap<String, MutableList<String>>()
+        val hostCssOff = HashMap<String, MutableSet<String>>()
+        var hostCssCount = 0
+        var urlCount = 0
+    }
 
+    private fun reload() {
+        val b = Builder()
         dir.listFiles { f -> f.name.endsWith(".txt") }?.forEach { file ->
             try {
-                file.bufferedReader().useLines { seq -> seq.forEach { parse(it, all, third, allow, selectors) } }
+                file.bufferedReader().useLines { seq -> seq.forEach { parse(it, b) } }
             } catch (_: Exception) {
                 // A broken file is skipped; the others still load.
             }
         }
-        val css = selectors.take(MAX_COSMETIC).joinToString("\n") { "$it{display:none!important}" }
-        val script = if (css.isEmpty()) "" else
-            "(function(){try{var s=document.getElementById('__comet_hide');if(!s){s=document.createElement('style');" +
-                "s.id='__comet_hide';(document.head||document.documentElement).appendChild(s);}" +
-                "if(!s.textContent)s.textContent=" + JSONObject.quote(css) + ";}catch(e){}})();"
-        rules = Rules(all, third, allow, script)
-        ruleCount = all.size + third.size
+        val css = b.selectors.take(MAX_COSMETIC).joinToString("\n") { "$it{display:none!important}" }
+        rules = Rules(b.all, b.third, b.allow, css, b.urlBlock, b.urlAllow, b.hostCss, b.hostCssOff)
+        ruleCount = b.all.size + b.third.size + b.urlCount
     }
 
-    private fun parse(
-        raw: String,
-        all: MutableSet<String>, third: MutableSet<String>, allow: MutableSet<String>,
-        selectors: MutableSet<String>,
-    ) {
+    private val typeNames = mapOf(
+        "script" to T_SCRIPT, "image" to T_IMAGE, "stylesheet" to T_CSS, "css" to T_CSS,
+        "media" to T_MEDIA, "font" to T_FONT,
+    )
+    private val ignoredTypes = setOf("xmlhttprequest", "xhr", "subdocument", "ping", "other", "object", "websocket")
+    private val harmless = setOf("important", "match-case", "all")
+    private val hostPart = Regex("""^[a-z0-9][a-z0-9.,-]*$""")
+
+    private fun parseCosmeticWithHost(line: String, b: Builder): Boolean {
+        val off = line.indexOf("#@#")
+        val on = line.indexOf("##")
+        val i = if (off > 0) off else on
+        if (i <= 0) return false
+        val hosts = line.substring(0, i).lowercase()
+        if (!hostPart.matches(hosts)) return false
+        val selector = line.substring(i + (if (off > 0) 3 else 2))
+        if (selector.length !in 2..200 || selector[0] == '^' || selector[0] == '+' || badSelector.any { selector.contains(it) }) return true
+        for (h in hosts.split(',')) {
+            if (off > 0) b.hostCssOff.getOrPut(h) { HashSet() }.add(selector)
+            else if (b.hostCssCount < 20000) { b.hostCss.getOrPut(h) { ArrayList() }.add(selector); b.hostCssCount++ }
+        }
+        return true
+    }
+
+    private fun parseUrlRule(raw: String, b: Builder) {
+        var l = raw
+        val exception = l.startsWith("@@")
+        if (exception) l = l.substring(2)
+        var opts = ""
+        val dollar = l.lastIndexOf('$')
+        if (dollar >= 0) { opts = l.substring(dollar + 1); l = l.substring(0, dollar) }
+        if (l.length < 4 || (l.startsWith("/") && l.endsWith("/"))) return
+        var party = 0
+        var types = 0
+        var sawIgnored = false
+        val inc = ArrayList<String>()
+        val exc = ArrayList<String>()
+        if (opts.isNotEmpty()) for (o in opts.lowercase().split(',')) {
+            when {
+                o == "third-party" || o == "3p" -> party = 1
+                o == "~third-party" || o == "~3p" || o == "first-party" || o == "1p" -> party = 2
+                o in typeNames -> types = types or typeNames.getValue(o)
+                o in ignoredTypes -> sawIgnored = true
+                o in harmless -> {}
+                o.startsWith("domain=") -> o.substring(7).split('|').forEach { d ->
+                    if (d.startsWith("~")) exc.add(d.substring(1)) else if (d.isNotEmpty()) inc.add(d)
+                }
+                else -> return // options Comet cannot honour (csp, redirect, popup, negated types...)
+            }
+        }
+        if (types == 0 && sawIgnored) return // only applies to file kinds Comet cannot tell apart
+        var pat = l.lowercase()
+        var host = false
+        var start = false
+        var end = false
+        if (pat.startsWith("||")) { host = true; pat = pat.substring(2) }
+        else if (pat.startsWith("|")) { start = true; pat = pat.substring(1) }
+        if (pat.endsWith("|")) { end = true; pat = pat.dropLast(1) }
+        if (pat.length < 3) return
+        // Pick the longest whole word in the rule to index it by.
+        var best: String? = null
+        var i = 0
+        while (i < pat.length) {
+            if (pat[i].isLetterOrDigit() && pat[i].code < 128) {
+                var j = i
+                while (j < pat.length && pat[j].isLetterOrDigit() && pat[j].code < 128) j++
+                val leftOk = if (i == 0) (host || start) else pat[i - 1] != '*'
+                val rightOk = if (j == pat.length) (end || false) else pat[j] != '*'
+                if (j - i >= 3 && leftOk && rightOk && (best == null || j - i > best.length)) best = pat.substring(i, j)
+                i = j
+            } else i++
+        }
+        val token = best ?: return
+        val rule = UrlRule(pat, host, start, end, party, types, inc, exc)
+        val target = if (exception) b.urlAllow else b.urlBlock
+        if (target.getOrPut(token) { ArrayList() }.size < 400) { target.getValue(token).add(rule); b.urlCount++ }
+    }
+
+    private fun parse(raw: String, b: Builder) {
         val line = raw.trim()
         if (line.isEmpty() || line[0] == '!' || line[0] == '[') return
 
         if (line.startsWith("##")) {
             val sel = line.substring(2)
             if (sel.length in 2..200 && sel[0] != '^' && sel[0] != '+' && badSelector.none { sel.contains(it) }) {
-                selectors.add(sel)
+                b.selectors.add(sel)
             }
             return
         }
         if (line[0] == '#') return // comment in a hosts file
+        if (line.contains("##") || line.contains("#@#")) { parseCosmeticWithHost(line, b); return }
+        if (line.contains("#?#") || line.contains("#\$#") || line.contains("#%#")) return
 
         if (line.startsWith("@@||")) {
-            domainRule.matchEntire(line.substring(2).lowercase())?.let { m ->
-                if (m.groupValues[2].isEmpty()) allow.add(m.groupValues[1])
-            }
+            val m = domainRule.matchEntire(line.substring(2).lowercase())
+            if (m != null) { if (m.groupValues[2].isEmpty()) b.allow.add(m.groupValues[1]); return }
+            parseUrlRule(line, b)
             return
         }
 
@@ -219,15 +402,19 @@ object AdBlocker {
             val d = m.groupValues[1]
             if (d.all { it.isDigit() || it == '.' }) return
             when (m.groupValues[2]) {
-                "" -> all.add(d)
-                "third-party", "3p" -> third.add(d)
+                "" -> b.all.add(d)
+                "third-party", "3p" -> b.third.add(d)
+                else -> parseUrlRule(line, b)
             }
             return
         }
-        hostsLine.find(line.lowercase())?.let { h ->
-            val d = h.groupValues[1]
-            if (!d.all { it.isDigit() || it == '.' }) all.add(d)
+        val hl = hostsLine.find(line.lowercase())
+        if (hl != null) {
+            val d = hl.groupValues[1]
+            if (!d.all { it.isDigit() || it == '.' }) b.all.add(d)
+            return
         }
+        parseUrlRule(line, b)
     }
 
     // ---- updating lists ----------------------------------------------------------------
