@@ -11,6 +11,15 @@ async function draw() {
   const sw = (key, title, desc) => line(title, desc, h('input', { class: 'switch', type: 'checkbox', checked: s[key], onchange: (e) => C.invoke('settings:set', { [key]: e.target.checked }) }));
   const dots = h('div', { class: 'row' }, ...Object.entries(s.accents).map(([k, c]) => h('button', { title: k, style: `width:26px;height:26px;border-radius:50%;background:${c};border:2px solid ${k === s.accent ? '#fff' : 'transparent'}`, onclick: async () => { await C.invoke('settings:set', { accent: k }); draw(); } })));
   root.append(h('h2', {}, 'Appearance'), h('div', { class: 'card' }, line('Accent colour', 'Comet stays dark; this changes the highlight colour.', dots)));
+  // installed sites
+  const ap = h('div', { class: 'card' }); root.append(h('h2', { id: 'apps' }, 'Apps'), ap);
+  const drawApps = async () => {
+    const list = await C.invoke('apps:list'); ap.textContent = '';
+    if (!list.length) { ap.append(h('div', { class: 'small dim' }, 'No apps yet. Open a site, then choose menu > Install this site as an app. It gets its own icon on your desktop and opens in its own window.')); return; }
+    for (const a of list) ap.append(h('div', { class: 'line' }, h('div', { class: 'grow' }, a.name, h('div', { class: 'small dim' }, a.url)),
+      h('button', { class: 'btn sm', onclick: () => C.invoke('apps:open', a.id) }, 'Open'), h('button', { class: 'btn sm', onclick: async () => { await C.invoke('apps:remove', a.id); drawApps(); } }, 'Remove')));
+  };
+  drawApps();
   // filter lists (like the Android app's "update rules")
   const fl = h('div', { class: 'card' }); root.append(h('h2', { id: 'filters' }, 'Filter lists'), fl);
   const drawLists = (i) => {
