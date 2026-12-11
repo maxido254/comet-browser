@@ -52,6 +52,7 @@ class BrowserHost(val activity: ComponentActivity) {
     fun nextTabId() = counter++
 
     fun applyDarkToAll() { tabs.forEach { it.applyDark() } }
+    fun applyPrivacyToAll() { tabs.forEach { it.applyPrivacy() } }
 
     fun newTab(input: String? = null, incognito: Boolean = false): BrowserTab {
         val tab = BrowserTab(activity, this, incognito)

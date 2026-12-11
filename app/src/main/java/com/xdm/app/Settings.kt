@@ -31,6 +31,10 @@ object Settings {
     var suggestions by mutableStateOf(true)
     var darkPages by mutableStateOf(false)
     var httpsUpgrade by mutableStateOf(true)
+    var stripTracking by mutableStateOf(true)
+    var gpc by mutableStateOf(true)
+    var blockThirdParty by mutableStateOf(true)
+    var accent by mutableStateOf("space")
     var adBlock by mutableStateOf(true)
     var cosmetic by mutableStateOf(true)
     var autoUpdateLists by mutableStateOf(true)
@@ -62,6 +66,10 @@ object Settings {
             else (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
         httpsUpgrade = prefs.getBoolean("https", true)
+        stripTracking = prefs.getBoolean("stripTracking", true)
+        gpc = prefs.getBoolean("gpc", true)
+        blockThirdParty = prefs.getBoolean("blockThirdParty", true)
+        accent = prefs.getString("accent", "space") ?: "space"
         adBlock = prefs.getBoolean("adblock", true)
         cosmetic = prefs.getBoolean("cosmetic", true)
         autoUpdateLists = prefs.getBoolean("autoupdate", true)
@@ -88,6 +96,10 @@ object Settings {
             .putBoolean("suggestions", suggestions)
             .putBoolean("dark", darkPages)
             .putBoolean("https", httpsUpgrade)
+            .putBoolean("stripTracking", stripTracking)
+            .putBoolean("gpc", gpc)
+            .putBoolean("blockThirdParty", blockThirdParty)
+            .putString("accent", accent)
             .putBoolean("adblock", adBlock)
             .putBoolean("cosmetic", cosmetic)
             .putBoolean("autoupdate", autoUpdateLists)

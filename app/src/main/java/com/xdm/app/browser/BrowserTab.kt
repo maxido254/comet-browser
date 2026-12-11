@@ -153,8 +153,16 @@ class BrowserTab(
             allowUniversalAccessFromFileURLs = false
             if (incognito) cacheMode = WebSettings.LOAD_NO_CACHE
         }
-        cookies().setAcceptThirdPartyCookies(web, false)
+        applyPrivacy()
         applyDark()
+        // Tell sites not to track or sell data (new tabs pick this up when it is switched on).
+        if (Settings.gpc && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(
+                web,
+                "try{Object.defineProperty(navigator,'globalPrivacyControl',{value:true});Object.defineProperty(navigator,'doNotTrack',{value:'1'})}catch(e){}",
+                setOf("*"),
+            )
+        }
 
         // Any file the page offers as a download goes to the multi-connection engine,
         // carrying the page's cookies and referer so logged-in downloads work.
@@ -176,6 +184,11 @@ class BrowserTab(
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
+                if (Settings.stripTracking && request.isForMainFrame &&
+                    (uri.scheme.equals("http", true) || uri.scheme.equals("https", true))
+                ) {
+                    TrackingParams.clean(uri)?.let { view.loadUrl(it.toString()); return true }
+                }
                 if (Settings.httpsUpgrade && request.isForMainFrame && uri.scheme.equals("http", true) &&
                     !isLocalHost(uri.host) && uri.toString() != upgradedFrom
                 ) {
@@ -337,6 +350,8 @@ class BrowserTab(
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(web.settings, Settings.darkPages)
         }
     }
+
+    fun applyPrivacy() { cookies().setAcceptThirdPartyCookies(web, !Settings.blockThirdParty) }
 
     fun reloadOrStop() { if (progress < 100) web.stopLoading() else web.reload() }
 

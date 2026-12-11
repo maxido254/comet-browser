@@ -5,6 +5,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import com.xdm.app.Settings
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -70,10 +72,23 @@ private fun typography(): Typography {
     )
 }
 
+/** Highlight colours to choose from. Comet stays dark whichever is picked. */
+val accentChoices = linkedMapOf(
+    "space" to Color(0xFF8FD6FF), "amber" to Color(0xFFFFC98A), "violet" to Color(0xFFB79CFF),
+    "mint" to Color(0xFF7EE0B0), "rose" to Color(0xFFFF9AA8),
+)
+
+private fun accented(name: String) = accentChoices[name].let { a ->
+    if (a == null || name == "space") Space else Space.copy(
+        primary = a, onPrimary = Color(0xFF041018),
+        primaryContainer = lerp(Color(0xFF101521), a, 0.28f), onPrimaryContainer = lerp(a, Color.White, 0.6f),
+    )
+}
+
 @Composable
 fun CometTheme(incognito: Boolean = false, content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (incognito) Incognito else Space,
+        colorScheme = if (incognito) Incognito else accented(Settings.accent),
         typography = typography(),
         content = content,
     )

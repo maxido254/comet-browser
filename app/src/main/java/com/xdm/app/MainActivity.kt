@@ -28,6 +28,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -652,6 +654,39 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
         item {
             SettingSwitch("Upgrade to https", null, Settings.httpsUpgrade) {
                 Settings.httpsUpgrade = it; Settings.save()
+            }
+        }
+
+        item {
+            SettingSwitch("Remove tracking from links", null, Settings.stripTracking) {
+                Settings.stripTracking = it; Settings.save()
+            }
+        }
+        item {
+            SettingSwitch("Ask sites not to track me", null, Settings.gpc) {
+                Settings.gpc = it; Settings.save()
+            }
+        }
+        item {
+            SettingSwitch("Block third-party cookies", null, Settings.blockThirdParty) {
+                Settings.blockThirdParty = it; Settings.save(); host.applyPrivacyToAll()
+            }
+        }
+        item { SectionTitle("Colour") }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                for ((name, c) in com.xdm.app.ui.accentChoices) {
+                    Box(
+                        Modifier.size(34.dp)
+                            .background(c, androidx.compose.foundation.shape.CircleShape)
+                            .border(
+                                2.dp,
+                                if (Settings.accent == name) Color.White else Color.Transparent,
+                                androidx.compose.foundation.shape.CircleShape,
+                            )
+                            .clickable { Settings.accent = name; Settings.save() },
+                    )
+                }
             }
         }
 
