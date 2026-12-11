@@ -155,6 +155,10 @@ class BrowserTab(
         }
         applyPrivacy()
         applyDark()
+        // YouTube ads: strip them from the video data before the page reads it (new tabs, when blocking is on).
+        if (Settings.adBlock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(web, YoutubeAds.SCRIPT, YoutubeAds.origins)
+        }
         // Tell sites not to track or sell data (new tabs pick this up when it is switched on).
         if (Settings.gpc && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(

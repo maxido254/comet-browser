@@ -24,6 +24,7 @@ const { Aria } = require('./aria');
 const { Tor } = require('./tor');
 const { Hls } = require('./hls');
 const { Adblock } = require('./adblock');
+const yt = require('./ytblock');
 const { Hooks, siteOf } = require('./hooks');
 const { resolveInput, originOf, displayUrl, ENGINES } = require('./nav');
 const ft = require('./filetypes');
@@ -356,7 +357,9 @@ function registerIpc() {
     e.returnValue = null;
     try {
       const o = ctxFor(e); if (!o || o.role !== 'tab' || !settings.get('adblock') || !e.senderFrame) return;
-      e.returnValue = adblock.cosmetics(e.senderFrame.url, siteOf);
+      const res = adblock.cosmetics(e.senderFrame.url, siteOf) || { styles: '', scripts: [] };
+      try { if (yt.isYoutube(new URL(e.senderFrame.url).hostname)) res.scripts = [yt.SCRIPT, ...res.scripts]; } catch (_) { /* ignore */ }
+      e.returnValue = res;
     } catch (_) { /* leave null */ }
   });
   ipcMain.on('vid:dom', (e, urls) => {
