@@ -378,8 +378,10 @@ function registerIpc() {
   handle('app:info', (ctx) => ({
     version: VERSION, platform: process.platform, kind: ctx.kind, profile: profileInfo(ctx), profiles: profiles.list(),
     torAvailable: tor.available(), engineAvailable: aria.available(), name: os.userInfo().username,
-    adblockCount: hooks.set.size, adblockEngine: adblock.ready, adblockState: adblock.state, blocked: hooks.blockedCount,
+    adblockCount: hooks.set.size, adblockEngine: adblock.ready, adblockRules: adblock.info().rules, adblockState: adblock.state, blocked: hooks.blockedCount,
   }));
+  handle('adblock:info', () => adblock.info());
+  handle('adblock:update', () => { adblock.update(); return adblock.info(); });
   handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
   handle('settings:set', (ctx, e, patch) => {
     const bool = (v) => typeof v === 'boolean';
@@ -667,6 +669,7 @@ app.whenReady().then(async () => {
   serveComet(session.defaultSession);
   buildMenu(); registerIpc();
   hooks.load((u) => net.fetch(u)).catch(() => {});
+  adblock.onChange = (i) => broadcast('adblock', i);
   adblock.load((u, o) => net.fetch(u, o)).catch(() => {});
   if (aria.available()) aria.start().catch((e) => console.error('engine', e.message));
 

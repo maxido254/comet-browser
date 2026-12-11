@@ -10,12 +10,12 @@ object Dns {
     private fun u16(b: ByteArray, i: Int) = ((b[i].toInt() and 0xff) shl 8) or (b[i + 1].toInt() and 0xff)
 
     /** Returns the question inside a packet addressed to [dnsIp] port 53, or null for anything else. */
-    fun parse(p: ByteArray, len: Int, dnsIp: ByteArray): Query? {
+    fun parse(p: ByteArray, len: Int, dnsIps: List<ByteArray>): Query? {
         if (len < 20 + 8 + 12) return null
         if ((p[0].toInt() shr 4) != 4) return null
         val ihl = (p[0].toInt() and 0x0f) * 4
         if (ihl < 20 || p[9].toInt() != 17 || len < ihl + 8 + 12) return null
-        for (i in 0 until 4) if (p[16 + i] != dnsIp[i]) return null
+        if (dnsIps.none { ip -> (0 until 4).all { p[16 + it] == ip[it] } }) return null
         if (u16(p, ihl + 2) != 53) return null
         val dnsLen = minOf(u16(p, ihl + 4) - 8, len - ihl - 8)
         if (dnsLen < 12) return null

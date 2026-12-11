@@ -146,6 +146,8 @@ class MainActivity : Activity() {
         val sub = text("", 13f, DIM).apply { gravity = Gravity.CENTER }
         val blockedNum = text("0", 26f, PRI, true)
         val totalNum = text("0", 26f, Color.WHITE, true)
+        val hint = text("", 12f, Color.parseColor("#FFC98A")).apply { gravity = Gravity.CENTER }
+        var onSince = 0L
         val v = page("K-Lite", false) {
             addView(power, LinearLayout.LayoutParams(-1, dp(220)))
             addView(status, LinearLayout.LayoutParams(-1, -2))
@@ -155,6 +157,8 @@ class MainActivity : Activity() {
                 addView(card(blockedNum, text("ads and trackers blocked", 12f, DIM)), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
                 addView(card(totalNum, text("websites checked", 12f, DIM)), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
             })
+            addView(hint, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+            addView(row("Test blocking", "Check that ads are being stopped") { runTest() })
             addView(row("Apps", "Choose which apps are covered") { showApps() })
             addView(row("Activity", "See what was blocked") { showActivity() })
             addView(row("Filter lists", "${Blocklist.count} names") { showLists() })
@@ -170,6 +174,31 @@ class MainActivity : Activity() {
             sub.text = if (on) "Ads and trackers are blocked in your apps" else "Tap the button to start"
             blockedNum.text = (Prefs.blockedTotal + Stats.blocked).toString()
             totalNum.text = Stats.total.toString()
+            if (on && onSince == 0L) onSince = System.currentTimeMillis()
+            if (!on) onSince = 0L
+            hint.text = if (on && Stats.total == 0L && System.currentTimeMillis() - onSince > 8000)
+                "No lookups seen yet. In Android settings, set Private DNS to Off, then try again." else ""
+        }
+    }
+
+    private fun runTest() {
+        if (!KLiteVpnService.running) {
+            AlertDialog.Builder(this).setMessage("Turn K-Lite on first, then run the test.").setPositiveButton("OK", null).show()
+            return
+        }
+        thread {
+            fun look(host: String): String = try {
+                val a = java.net.InetAddress.getAllByName(host).map { it.hostAddress ?: "" }
+                if (a.all { it == "0.0.0.0" || it == "::" || it == "::0" }) "blocked" else "reached"
+            } catch (_: Exception) { "no answer" }
+            val rnd = System.currentTimeMillis() % 100000
+            val ad = look("test$rnd.doubleclick.net")
+            val ok = look("example.com")
+            val msg = "Ad server: " + (if (ad == "blocked") "blocked ✓" else "NOT blocked ($ad)") +
+                "\nNormal website: " + (if (ok == "reached") "works ✓" else "problem ($ok)") +
+                "\nLookups seen: ${Stats.total}" +
+                (if (ad != "blocked") "\n\nIf the ad server was not blocked, set Private DNS to Off in Android settings (Network > Private DNS) and test again." else "")
+            ui.post { AlertDialog.Builder(this).setTitle("Test result").setMessage(msg).setPositiveButton("OK", null).show() }
         }
     }
 
@@ -188,6 +217,7 @@ class MainActivity : Activity() {
     private fun turnOn() {
         val i = VpnService.prepare(this)
         if (i != null) startActivityForResult(i, 7) else KLiteVpnService.send(this, KLiteVpnService.ACTION_START)
+        if (Prefs.listsUpdated == 0L) thread { Blocklist.update(this) }
     }
 
     private fun turnOff() { Prefs.blockedTotal += Stats.blocked; Stats.blocked = 0; KLiteVpnService.send(this, KLiteVpnService.ACTION_STOP) }
@@ -263,7 +293,7 @@ class MainActivity : Activity() {
         val st = text("", 12f, DIM)
         val v = page("Filter lists", true) {
             addView(card(info, st))
-            addView(text("Lists used: Peter Lowe's ad servers, StevenBlack hosts, AdGuard DNS filter. They refresh by themselves every few days.", 12f, DIM).apply { setPadding(0, 0, 0, dp(14)) })
+            addView(text("Lists used: Peter Lowe's ad servers, StevenBlack hosts, AdGuard DNS filter, Hagezi Pro. They refresh by themselves every few days.", 12f, DIM).apply { setPadding(0, 0, 0, dp(14)) })
             addView(button("Update now") { thread { Blocklist.update(this@MainActivity) } })
         }
         setContentView(v)

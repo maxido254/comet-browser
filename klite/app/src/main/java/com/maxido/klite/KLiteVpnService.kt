@@ -23,6 +23,9 @@ class KLiteVpnService : VpnService() {
         const val ACTION_STOP = "com.maxido.klite.STOP"
         const val ACTION_RESTART = "com.maxido.klite.RESTART"
         private val DNS_IP = byteArrayOf(10, 111, 222.toByte(), 1)
+        // Well-known public DNS servers: apps that talk to these directly are caught as well.
+        private val PUBLIC_DNS = listOf("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220")
+        private val WATCHED: List<ByteArray> = listOf(DNS_IP) + PUBLIC_DNS.map { s -> s.split('.').map { it.toInt().toByte() }.toByteArray() }
         @Volatile var running = false
 
         fun send(ctx: Context, action: String) {
@@ -54,7 +57,7 @@ class KLiteVpnService : VpnService() {
             .addDnsServer("10.111.222.1")
             .addRoute("10.111.222.1", 32)
             .setBlocking(true)
-        try { b.addDisallowedApplication(packageName) } catch (_: Exception) { }
+        for (ip in PUBLIC_DNS) { try { b.addRoute(ip, 32) } catch (_: Exception) { } }
         for (pkg in Prefs.excluded) { try { b.addDisallowedApplication(pkg) } catch (_: Exception) { } }
         val t = try { b.establish() } catch (_: Exception) { null }
         if (t == null) { Prefs.on = false; return }
@@ -73,7 +76,7 @@ class KLiteVpnService : VpnService() {
             while (running) {
                 val n = input.read(buf)
                 if (n <= 0) continue
-                val q = Dns.parse(buf, n, DNS_IP) ?: continue
+                val q = Dns.parse(buf, n, WATCHED) ?: continue
                 pool.execute { answer(q, upstream, output) }
             }
         } catch (_: Exception) {

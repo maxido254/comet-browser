@@ -24,6 +24,7 @@ object Blocklist {
         "peterlowe" to "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
         "stevenblack" to "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
         "adguard" to "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+        "hagezi" to "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/pro.txt",
     )
 
     @Volatile private var blocked: Set<String> = builtin

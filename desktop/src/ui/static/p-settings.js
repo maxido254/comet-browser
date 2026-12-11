@@ -11,6 +11,18 @@ async function draw() {
   const sw = (key, title, desc) => line(title, desc, h('input', { class: 'switch', type: 'checkbox', checked: s[key], onchange: (e) => C.invoke('settings:set', { [key]: e.target.checked }) }));
   const dots = h('div', { class: 'row' }, ...Object.entries(s.accents).map(([k, c]) => h('button', { title: k, style: `width:26px;height:26px;border-radius:50%;background:${c};border:2px solid ${k === s.accent ? '#fff' : 'transparent'}`, onclick: async () => { await C.invoke('settings:set', { accent: k }); draw(); } })));
   root.append(h('h2', {}, 'Appearance'), h('div', { class: 'card' }, line('Accent colour', 'Comet stays dark; this changes the highlight colour.', dots)));
+  // filter lists (like the Android app's "update rules")
+  const fl = h('div', { class: 'card' }); root.append(h('h2', { id: 'filters' }, 'Filter lists'), fl);
+  const drawLists = (i) => {
+    fl.textContent = '';
+    fl.append(h('div', { class: 'line' }, h('div', { class: 'grow' }, i.state === 'ready' ? (i.rules ? i.rules.toLocaleString() + ' rules loaded' : 'Rules loaded') : i.state === 'loading' ? 'Loading rules…' : 'Rules are not loaded yet',
+      h('div', { class: 'small dim' }, (i.updated ? 'Updated ' + new Date(i.updated).toLocaleString() : 'Not updated yet') + (i.message ? ' · ' + i.message : '') + (i.error && i.state !== 'ready' ? ' · ' + i.error : ''))),
+      h('button', { class: 'btn sm', disabled: i.updating, onclick: () => { C.invoke('adblock:update'); } }, i.updating ? 'Updating…' : 'Update now')));
+    for (const l of i.lists) fl.append(h('div', { class: 'line' }, h('span', { style: 'width:18px;color:' + (l.ok === false ? 'var(--danger)' : l.ok ? 'var(--ok)' : 'var(--dim)') }, l.ok === false ? '✗' : l.ok ? '✓' : '•'),
+      h('div', { class: 'grow' }, l.name), h('span', { class: 'small dim' }, l.rules ? l.rules.toLocaleString() + ' rules' : '')));
+    fl.append(h('div', { class: 'small dim', style: 'padding-top:8px' }, 'Lists refresh by themselves every few days.'));
+  };
+  C.invoke('adblock:info').then(drawLists); C.on('adblock', drawLists);
   const conn = h('input', { type: 'range', min: 1, max: 16, value: s.connections }); const connV = h('span', { class: 'pill' }, String(s.connections));
   conn.oninput = () => { connV.textContent = conn.value; }; conn.onchange = () => C.invoke('settings:set', { connections: Number(conn.value) });
   const sim = h('input', { type: 'range', min: 1, max: 10, value: s.simultaneous }); const simV = h('span', { class: 'pill' }, String(s.simultaneous));
