@@ -26,7 +26,7 @@ class Adblock {
     this.file = file; this.dir = dir || path.join(path.dirname(file), 'filters');
     this.engine = null; this.lib = lib || null; this.state = 'loading'; this.error = '';
     this.updated = 0; this.matched = 0; this.updating = false; this.lists = LISTS.map((l) => ({ id: l.id, name: l.name, ok: null, rules: 0, bytes: 0 }));
-    this.message = ''; this.onChange = () => {};
+    this.useWorker = !lib; this.message = ''; this.onChange = () => {};
   }
   get ready() { return this.state === 'ready' && !!this.engine; }
   info() { return { state: this.state, updated: this.updated, updating: this.updating, message: this.message, error: this.error, lists: this.lists, rules: this.lists.reduce((n, l) => n + l.rules, 0) }; }
@@ -41,7 +41,8 @@ class Adblock {
       this.engine = this.lib.FiltersEngine.deserialize(new Uint8Array(fs.readFileSync(this.file)));
       this.state = 'ready'; this.updated = st.mtimeMs; this.changed();
     } catch (_) { /* no usable cache yet */ }
-    if (!this.engine || Date.now() - this.updated > 3 * DAY) await this.update();
+    if (!this.engine) await this.quickStart();
+    if (!this.engine || Date.now() - this.updated > 3 * DAY || !this.lists.some((l) => l.ok)) await this.update();
     setInterval(() => { if (!this.updating && Date.now() - this.updated > 3 * DAY) this.update(); }, 6 * 3600 * 1000).unref();
   }
   readCachedInfo() {
@@ -50,6 +51,31 @@ class Adblock {
     }
   }
   countRules(text) { let n = 0; for (const line of text.split('\n')) { const c = line.charCodeAt(0); if (line.length > 3 && c !== 33 && c !== 91 && c !== 35) n++; } return n; }
+  // Building the engine from all lists takes a while, so it runs on another thread and the browser stays responsive.
+  async build(text) {
+    const lib = this.lib_();
+    if (!this.useWorker) return lib.FiltersEngine.parse(text, { enableCompression: true });
+    try {
+      const { Worker } = require('worker_threads');
+      const bytes = await new Promise((resolve, reject) => {
+        const w = new Worker(path.join(__dirname, 'adblock-worker.js'), { workerData: { text } });
+        w.once('message', resolve); w.once('error', reject);
+        w.once('exit', (c) => { if (c !== 0) reject(new Error('worker exit ' + c)); });
+      });
+      return lib.FiltersEngine.deserialize(new Uint8Array(bytes));
+    } catch (_) { return lib.FiltersEngine.parse(text, { enableCompression: true }); }
+  }
+  // An engine that cannot stop a plain Google ad script is broken, whatever it claims.
+  sane(e) {
+    try { return !!e.match(this.lib_().Request.fromRawDetails({ url: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', sourceUrl: 'https://example.com/', type: 'script' })).match; } catch (_) { return false; }
+  }
+  // The ready-made engine, so blocking works within seconds even before the lists finish downloading.
+  async quickStart() {
+    try {
+      const e = await this.lib_().FiltersEngine.fromPrebuiltAdsAndTracking(this.fetchFn);
+      if (this.sane(e)) { this.engine = e; this.state = 'ready'; if (!this.updated) this.updated = Date.now(); this.changed(); }
+    } catch (err) { if (!this.engine) { this.state = 'failed'; this.error = err.message; } }
+  }
   async download(l) {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 45000);
     try {
@@ -76,16 +102,16 @@ class Adblock {
       let text = '';
       for (const l of LISTS) { try { text += fs.readFileSync(path.join(this.dir, l.id + '.txt'), 'utf8') + '\n'; } catch (_) { /* skip */ } }
       if (text.length > 1000) {
-        const e = this.lib_().FiltersEngine.parse(text, { enableCompression: true });
+        const e = await this.build(text);
+        if (!this.sane(e)) throw new Error('the downloaded rules did not load correctly');
         this.engine = e; this.state = 'ready'; this.error = '';
         if (ok > 0) this.updated = Date.now();
         try { fs.mkdirSync(path.dirname(this.file), { recursive: true }); fs.writeFileSync(this.file, Buffer.from(e.serialize())); } catch (_) { /* cache is optional */ }
-      } else if (!this.engine) {
-        // Nothing downloaded and nothing cached: try the ready-made engine as a last resort.
-        const e = await this.lib_().FiltersEngine.fromPrebuiltAdsAndTracking(this.fetchFn);
-        this.engine = e; this.state = 'ready'; this.updated = Date.now();
-      }
-    } catch (err) { this.error = err.message; if (!this.engine) this.state = 'failed'; }
+      } else if (!this.engine) await this.quickStart();
+    } catch (err) {
+      this.error = err.message;
+      if (!this.engine) await this.quickStart();
+    }
     this.message = failed.length === 0 ? 'Updated ' + ok + ' lists' : ok === 0 ? 'Could not download the lists. Check your connection.' : 'Updated ' + ok + ' lists. Failed: ' + failed.join(', ');
     this.updating = false; this.changed();
     return this.info();

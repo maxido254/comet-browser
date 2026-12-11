@@ -799,7 +799,7 @@ app.whenReady().then(async () => {
 
 async function smoke() {
   const fail = (m) => { console.log('SMOKE_FAIL ' + m); app.exit(1); };
-  setTimeout(() => fail('timeout'), 45000);
+  setTimeout(() => fail('timeout'), 170000);
   try {
     const c = createWindow('normal');
     await new Promise((r) => setTimeout(r, 5000));
@@ -820,9 +820,13 @@ async function smoke() {
       const v = await aria.rpc('aria2.getVersion');
       console.log('SMOKE_ARIA ' + v.version);
     }
-    for (let i = 0; i < 40 && adblock.state === 'loading'; i++) await new Promise((r) => setTimeout(r, 1000));
-    const bl = adblock.match('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://example.com/', 'script');
-    console.log('SMOKE_ADBLOCK state=' + adblock.state + ' blocked=' + !!bl + (adblock.error ? ' err=' + adblock.error : ''));
+    for (let i = 0; i < 150 && (adblock.state === 'loading' || adblock.updating || !adblock.updated); i++) await new Promise((r) => setTimeout(r, 1000));
+    const probe = (u, t) => !!adblock.match(u, 'https://example.com/', t);
+    const inf = adblock.info();
+    console.log('SMOKE_LISTS ' + JSON.stringify({ state: inf.state, rules: inf.rules, ok: inf.lists.filter((l) => l.ok).map((l) => l.id), failed: inf.lists.filter((l) => l.ok === false).map((l) => l.id), msg: inf.message, err: inf.error }));
+    const bl = probe('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'script');
+    console.log('SMOKE_ADBLOCK state=' + adblock.state + ' blocked=' + bl + ' doubleclick=' + probe('https://securepubads.g.doubleclick.net/tag/js/gpt.js', 'script') + ' analytics=' + probe('https://www.google-analytics.com/analytics.js', 'script') + ' news=' + probe('https://example.com/index.html', 'script') + (adblock.error ? ' err=' + adblock.error : ''));
+    if (!bl) return fail('ad blocker does not block');
     console.log('SMOKE_OK');
     profiles.flushAll(); settings.flush();
     await aria.stop(); app.exit(0);
