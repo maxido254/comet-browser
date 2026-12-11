@@ -63,20 +63,24 @@ function serveComet(ses) {
 }
 
 const asked = new Map();
+const preparedSessions = new WeakSet();
 function setupSession(ses, ctx) {
+  // Windows of one profile share a session: set it up once, but keep pointing its prompts at the newest window.
+  if (preparedSessions.has(ses)) { ses.__cometCtx = ctx; return; }
+  preparedSessions.add(ses); ses.__cometCtx = ctx;
   serveComet(ses);
   hooks.attach(ses);
-  const ua = ctx.kind === 'tor' ? CHROME_UA : ses.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ comet-browser\/\S+/i, '').replace(/ Comet\/\S+/i, '');
+  const ua = ses.__cometCtx.kind === 'tor' ? CHROME_UA : ses.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ comet-browser\/\S+/i, '').replace(/ Comet\/\S+/i, '');
   ses.setUserAgent(ua);
   ses.setPermissionCheckHandler((wc, perm) => ['fullscreen', 'clipboard-sanitized-write'].includes(perm));
   ses.setPermissionRequestHandler(async (wc, perm, cb, details) => {
     if (['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm)) return cb(true);
-    if (ctx.kind === 'tor' || !['media', 'geolocation', 'notifications'].includes(perm)) return cb(false);
+    if (ses.__cometCtx.kind === 'tor' || !['media', 'geolocation', 'notifications'].includes(perm)) return cb(false);
     const origin = originOf(details.requestingUrl || wc.getURL());
-    const key = ctx.id + origin + perm;
+    const key = ses.__cometCtx.id + origin + perm;
     if (asked.has(key)) return cb(asked.get(key));
     const label = { media: 'use your camera or microphone', geolocation: 'know your location', notifications: 'show notifications' }[perm];
-    const r = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Allow', 'Block'], defaultId: 1, cancelId: 1, message: `${new URL(origin || 'https://unknown').host} wants to ${label}.` });
+    const r = await dialog.showMessageBox(ses.__cometCtx.win, { type: 'question', buttons: ['Allow', 'Block'], defaultId: 1, cancelId: 1, message: `${new URL(origin || 'https://unknown').host} wants to ${label}.` });
     asked.set(key, r.response === 0); cb(r.response === 0);
   });
   ses.on('will-download', (e, item, wc) => {
@@ -85,7 +89,7 @@ function setupSession(ses, ctx) {
       const name = ft.resolveName({ suggested: item.getFilename(), url, mime: item.getMimeType(), disposition: item.getContentDisposition() });
       item.setSavePath(uniquePath(settings.get('folder'), name));
     };
-    if (ctx.kind === 'tor' || !aria.available() || !/^https?:/i.test(url)) return nativeSave();
+    if (ses.__cometCtx.kind === 'tor' || !aria.available() || !/^https?:/i.test(url)) return nativeSave();
     e.preventDefault();
     (async () => {
       const cookies = await ses.cookies.get({ url }).catch(() => []);
