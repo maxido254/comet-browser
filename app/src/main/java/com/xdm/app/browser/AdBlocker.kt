@@ -241,7 +241,7 @@ object AdBlocker {
         val ph = pageHost?.lowercase()
         if (ph != null) {
             val off = HashSet<String>()
-            var p = ph
+            var p: String = ph
             while (p.contains('.')) { r.hostCssOff[p]?.let { off.addAll(it) }; p = p.substringAfter('.') }
             p = ph
             while (p.contains('.')) {
