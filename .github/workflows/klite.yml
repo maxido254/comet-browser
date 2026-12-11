@@ -1,0 +1,52 @@
+name: Build K-Lite APK
+
+on:
+  push:
+    branches: [main]
+    paths: ["klite/**", ".github/workflows/klite.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: klite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Accept Android SDK licenses
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$ANDROID_HOME/licenses/android-sdk-license"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build debug APK
+        working-directory: klite
+        run: |
+          set +e
+          gradle :app:assembleDebug --no-daemon --console=plain > build.log 2>&1
+          CODE=$?
+          grep '^e: ' build.log | sed 's#file://[^ ]*/klite/##' | sort -u | head -60
+          tail -n 25 build.log
+          exit $CODE
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp "$(ls klite/app/build/outputs/apk/debug/*.apk | head -n 1)" "out/K-Lite-${{ github.run_number }}.apk"
+      - name: Publish release with the APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: klite-${{ github.run_number }}
+          name: K-Lite ${{ github.run_number }}
+          files: out/*.apk

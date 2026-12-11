@@ -18,3 +18,8 @@ desktop/out/
 desktop/resources/bin/*
 !desktop/resources/bin/.keep
 desktop/resources/trackers.txt
+
+# klite
+klite/build/
+klite/app/build/
+klite/.gradle/
