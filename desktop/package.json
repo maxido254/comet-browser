@@ -12,7 +12,7 @@
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "for t in test/*.test.js; do node \"$t\" || exit 1; done",
+    "test": "node test/run.js",
     "dist": "electron-builder --publish never"
   },
   "devDependencies": {
