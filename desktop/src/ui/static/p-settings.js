@@ -8,6 +8,9 @@ async function draw() {
   root.append(h('h2', { id: 'general' }, 'Browsing'), h('div', { class: 'card' },
     line('Search engine', '', eng),
     line('Block ads and trackers', info.adblockCount ? info.adblockCount.toLocaleString() + ' known ad and tracker sites' : 'The block list is still loading', h('input', { class: 'switch', type: 'checkbox', checked: s.adblock, onchange: (e) => C.invoke('settings:set', { adblock: e.target.checked }) }))));
+  const sw = (key, title, desc) => line(title, desc, h('input', { class: 'switch', type: 'checkbox', checked: s[key], onchange: (e) => C.invoke('settings:set', { [key]: e.target.checked }) }));
+  const dots = h('div', { class: 'row' }, ...Object.entries(s.accents).map(([k, c]) => h('button', { title: k, style: `width:26px;height:26px;border-radius:50%;background:${c};border:2px solid ${k === s.accent ? '#fff' : 'transparent'}`, onclick: async () => { await C.invoke('settings:set', { accent: k }); draw(); } })));
+  root.append(h('h2', {}, 'Appearance'), h('div', { class: 'card' }, line('Accent colour', 'Comet stays dark; this changes the highlight colour.', dots)));
   const conn = h('input', { type: 'range', min: 1, max: 16, value: s.connections }); const connV = h('span', { class: 'pill' }, String(s.connections));
   conn.oninput = () => { connV.textContent = conn.value; }; conn.onchange = () => C.invoke('settings:set', { connections: Number(conn.value) });
   const sim = h('input', { type: 'range', min: 1, max: 10, value: s.simultaneous }); const simV = h('span', { class: 'pill' }, String(s.simultaneous));
@@ -38,8 +41,20 @@ async function draw() {
     const mp = h('input', { class: 'input', type: 'password', placeholder: 'Master password (optional)', style: 'max-width:240px' });
     pv.append(line('Use a master password instead', 'Adds your own password on top of the computer’s secure storage.', h('div', { class: 'row' }, mp, h('button', { class: 'btn ghost sm', onclick: async () => { try { await C.invoke('pw:setupMaster', mp.value); toast('Master password set'); draw(); } catch (e) { toast(err(e)); } } }, 'Set'))));
   }
+  pv.append(sw('httpsFirst', 'Use secure connections first', 'Opens http:// sites over https:// when they support it.'),
+    sw('stripTracking', 'Remove tracking from links', 'Strips things like utm_ and fbclid from addresses.'),
+    sw('gpc', 'Ask sites not to track or sell my data', 'Sends the Global Privacy Control and Do Not Track signals.'),
+    sw('blockThirdPartyCookies', 'Block third-party cookies', 'Stops ad networks following you across sites. Some sign-in buttons on other sites may stop working.'));
   pv.append(line('Tor window', info.torAvailable ? 'Sends the window’s traffic through the Tor network.' : 'The Tor program is not included in this build.', h('button', { class: 'btn ghost sm', disabled: !info.torAvailable, onclick: () => C.invoke('win:new', 'tor') }, 'Open')));
   root.append(pv);
+  const exts = await C.invoke('ext:list').catch(() => null);
+  if (exts) {
+    root.append(h('h2', {}, 'Extensions (experimental)'));
+    const ec = h('div', { class: 'card' }); root.append(ec);
+    ec.append(h('p', { class: 'small dim', style: 'margin:0 0 8px' }, 'You can load an unpacked Chrome extension from a folder. Only part of the Chrome extension system is supported, so many extensions will not work, and they have no toolbar button yet. Only add extensions you trust.'));
+    for (const x of exts) ec.append(h('div', { class: 'line' }, h('div', { class: 'grow' }, x.name + ' ' + x.version, h('div', { class: 'small dim ell' }, x.path)), h('button', { class: 'btn danger sm', onclick: async () => { await C.invoke('ext:remove', x.path); draw(); } }, 'Remove')));
+    ec.append(h('button', { class: 'btn ghost sm', onclick: async () => { try { await C.invoke('ext:add'); draw(); } catch (e) { toast(err(e)); } } }, 'Add extension folder…'));
+  }
   if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }
 }
 draw();

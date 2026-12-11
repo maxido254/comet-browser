@@ -19,11 +19,31 @@ function isBlocked(set, host) {
   while (h.includes('.')) { if (set.has(h)) return true; h = h.slice(h.indexOf('.') + 1); }
   return false;
 }
+const TRACK_PARAMS = /^(utm_[a-z0-9_]+|fbclid|gclid|gclsrc|dclid|msclkid|yclid|twclid|igshid|mc_eid|mc_cid|_hsenc|_hsmi|mkt_tok|ref_src|spm|vero_id|oly_enc_id|oly_anon_id)$/i;
+function cleanUrl(url) {
+  try {
+    const u = new URL(url); let changed = false;
+    for (const k of [...u.searchParams.keys()]) if (TRACK_PARAMS.test(k)) { u.searchParams.delete(k); changed = true; }
+    return changed ? u.toString() : null;
+  } catch (_) { return null; }
+}
+const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$|.*\.local$|[^.]+$)/i;
+function upgradeUrl(url) {
+  try { const u = new URL(url); if (u.protocol !== 'http:' || PRIVATE_HOST.test(u.hostname)) return null; u.protocol = 'https:'; if (u.port === '80') u.port = ''; return u.toString(); } catch (_) { return null; }
+}
+const TWO_LEVEL = new Set(['co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'co.nz', 'co.za', 'co.ke', 'co.in', 'com.br', 'co.jp', 'com.ng', 'com.mx', 'com.tr']);
+function siteOf(host) {
+  const p = String(host || '').toLowerCase().split('.'); if (p.length <= 2) return p.join('.');
+  const last2 = p.slice(-2).join('.'); return TWO_LEVEL.has(last2) ? p.slice(-3).join('.') : last2;
+}
+function isThirdParty(topUrl, reqUrl) {
+  try { return siteOf(new URL(topUrl).hostname) !== siteOf(new URL(reqUrl).hostname); } catch (_) { return false; }
+}
 const MEDIA_SKIP = /mpegurl|mp2t|dash\+xml/i;
 
 class Hooks {
-  constructor({ file, getSettings, onVideo }) {
-    this.file = file; this.getSettings = getSettings; this.onVideo = onVideo;
+  constructor({ file, getSettings, onVideo, onBlock, topUrl, onUpgrade }) {
+    this.file = file; this.getSettings = getSettings; this.onVideo = onVideo; this.onBlock = onBlock || (() => {}); this.topUrl = topUrl || (() => ''); this.onUpgrade = onUpgrade || (() => {});
     this.set = new Set(); this.blockedCount = 0;
   }
   async load(fetchFn) {
@@ -42,12 +62,24 @@ class Hooks {
   attach(ses) {
     ses.webRequest.onBeforeRequest((d, cb) => {
       try {
-        if (this.getSettings().adblock && d.resourceType !== 'mainFrame' && this.set.size) {
+        const st = this.getSettings();
+        if (d.resourceType === 'mainFrame') {
+          if (st.stripTracking) { const c = cleanUrl(d.url); if (c) return cb({ redirectURL: c }); }
+          if (st.httpsFirst) { const up = upgradeUrl(d.url); if (up) { this.onUpgrade(d.webContentsId, up, d.url); return cb({ redirectURL: up }); } }
+        } else if (st.adblock && this.set.size) {
           const u = new URL(d.url);
-          if ((u.protocol === 'http:' || u.protocol === 'https:') && isBlocked(this.set, u.hostname)) { this.blockedCount++; return cb({ cancel: true }); }
+          if ((u.protocol === 'http:' || u.protocol === 'https:') && isBlocked(this.set, u.hostname)) { this.onBlock(d.webContentsId); this.blockedCount++; return cb({ cancel: true }); }
         }
       } catch (_) { /* ignore bad urls */ }
       cb({});
+    });
+    ses.webRequest.onBeforeSendHeaders((d, cb) => {
+      try {
+        const st = this.getSettings(); const h = d.requestHeaders;
+        if (st.gpc) { h['Sec-GPC'] = '1'; h.DNT = '1'; }
+        if (st.blockThirdPartyCookies && d.resourceType !== 'mainFrame' && h.Cookie && isThirdParty(this.topUrl(d.webContentsId), d.url)) delete h.Cookie;
+      } catch (_) { /* never break page loads */ }
+      cb({ requestHeaders: d.requestHeaders });
     });
     ses.webRequest.onHeadersReceived((d, cb) => {
       try {
@@ -61,8 +93,15 @@ class Hooks {
           }
         }
       } catch (_) { /* never break page loads */ }
+      try {
+        const st = this.getSettings();
+        if (st.blockThirdPartyCookies && d.resourceType !== 'mainFrame' && isThirdParty(this.topUrl(d.webContentsId), d.url)) {
+          const rh = d.responseHeaders || {}; for (const k of Object.keys(rh)) if (k.toLowerCase() === 'set-cookie') delete rh[k];
+          return cb({ responseHeaders: rh });
+        }
+      } catch (_) { /* ignore */ }
       cb({});
     });
   }
 }
-module.exports = { Hooks, parseHosts, isBlocked };
+module.exports = { Hooks, parseHosts, isBlocked, cleanUrl, upgradeUrl, isThirdParty };

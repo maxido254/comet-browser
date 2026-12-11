@@ -1,12 +1,13 @@
 'use strict';
 const C = window.comet; let S = null; let editing = false;
 const set = (id, ic) => { $('#' + id).innerHTML = icon(ic); };
-[['back', 'back'], ['fwd', 'fwd'], ['rel', 'reload'], ['star', 'star'], ['share', 'share'], ['vid', 'video'], ['bk', 'book'], ['dl', 'down'], ['more', 'more']].forEach(([a, b]) => set(a, b));
+[['back', 'back'], ['fwd', 'fwd'], ['rel', 'reload'], ['star', 'star'], ['share', 'share'], ['vid', 'video'], ['bk', 'book'], ['dl', 'down'], ['more', 'more'], ['shield', 'shield']].forEach(([a, b]) => set(a, b));
 if (C.platform === 'win32') document.body.classList.add('win');
 const urlEl = $('#url');
 $('#back').onclick = () => C.invoke('nav:back'); $('#fwd').onclick = () => C.invoke('nav:forward');
 $('#rel').onclick = () => C.invoke(S && S.loading ? 'nav:stop' : 'nav:reload');
 $('#star').onclick = () => C.invoke('bm:toggle'); $('#share').onclick = () => C.invoke('nav:copy');
+$('#shield').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:shield', r.left, r.bottom); };
 $('#vid').onclick = () => C.invoke('vid:toggle'); $('#bk').onclick = () => C.invoke('sidebar:toggle');
 $('#dl').onclick = () => C.invoke('tab:new', 'comet://downloads');
 $('#more').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:more', r.left, r.bottom); };
@@ -53,6 +54,9 @@ C.on('state', (s) => {
   const star = $('#star'); star.classList.toggle('on', s.bookmarked); star.style.display = s.canBookmark ? '' : 'none';
   $('#bk').style.display = s.canBookmark ? '' : 'none';
   $('#bk').classList.toggle('on', s.sidebarOpen);
+  const sh = $('#shield'); sh.classList.toggle('off', !s.shield); sh.querySelector('.badge') && sh.querySelector('.badge').remove();
+  if (s.blocked) sh.append(h('span', { class: 'badge' }, s.blocked > 99 ? '99+' : String(s.blocked)));
+  sh.style.display = s.internal ? 'none' : '';
   const vid = $('#vid'); vid.querySelector('.badge') && vid.querySelector('.badge').remove();
   if (s.videoCount) vid.append(h('span', { class: 'badge' }, String(s.videoCount)));
   const av = $('#av'); av.style.background = s.profile.color;

@@ -26,6 +26,7 @@ const { Hooks } = require('./hooks');
 const { resolveInput, originOf, displayUrl, ENGINES } = require('./nav');
 const ft = require('./filetypes');
 
+const ACCENTS = { space: '#8FD6FF', amber: '#FFC98A', violet: '#B79CFF', mint: '#7EE0B0', rose: '#FF9AA8' };
 const TAB_H = 40; const TOOL_H = 46; const INFO_H = 44; const SIDE_W = 260; const VID_H = 150;
 let profiles; let settings; let aria; let tor; let hooks;
 const ctxs = new Map(); // window id -> ctx
@@ -136,7 +137,7 @@ function pushState(ctx) {
     url: displayUrl(url), secure: /^https:/.test(url), internal: /^comet:/.test(url),
     loading: !!(a && a.loading), canBack: !!(a && a.view.webContents.navigationHistory.canGoBack()), canFwd: !!(a && a.view.webContents.navigationHistory.canGoForward()),
     bookmarked: !!(lib && /^https?:/.test(url) && lib.get('bookmarks').some((b) => b.url === url)),
-    canBookmark: !!lib, sidebarOpen: !!ctx.sidebarOpen, videoCount: a ? a.videos.length : 0, infobar: ctx.infobar,
+    canBookmark: !!lib, sidebarOpen: !!ctx.sidebarOpen, videoCount: a ? a.videos.length : 0, blocked: a ? a.blocked : 0, shield: !!settings.get('adblock'), infobar: ctx.infobar,
     version: VERSION,
   };
   ctx.topbar.webContents.send('e:state', state);
@@ -155,7 +156,7 @@ function addHistory(ctx, tab) {
 
 function newTab(ctx, input, activate = true) {
   const wc = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, session: ctx.ses, spellcheck: true } });
-  const tab = { id: tabSeq++, view: wc, title: '', url: '', favicon: '', loading: false, videos: [] };
+  const tab = { id: tabSeq++, view: wc, title: '', url: '', favicon: '', loading: false, videos: [], blocked: 0 };
   const w = wc.webContents;
   owners.set(w.id, { ctx, role: 'tab', tab });
   wc.setBackgroundColor('#070A11');
@@ -167,11 +168,12 @@ function newTab(ctx, input, activate = true) {
   w.on('page-favicon-updated', (_e, f) => { tab.favicon = f[0] || ''; upd(); });
   w.on('did-start-loading', () => { tab.loading = true; upd(); });
   w.on('did-stop-loading', () => { tab.loading = false; tab.url = w.getURL(); if (!tab.title) tab.title = tab.url; upd(); });
-  w.on('did-navigate', (_e, url) => { tab.url = url; tab.videos = []; setTimeout(() => addHistory(ctx, tab), 800); upd(); });
+  w.on('did-navigate', (_e, url) => { tab.url = url; tab.videos = []; tab.blocked = 0; setTimeout(() => addHistory(ctx, tab), 800); upd(); });
   w.on('did-navigate-in-page', (_e, url) => { tab.url = url; upd(); });
   w.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3 || /^comet:/.test(url)) return;
-    w.loadURL(`comet://error?code=${code}&desc=${encodeURIComponent(desc)}&url=${encodeURIComponent(url)}`);
+    const up = tab.upgraded && tab.upgraded.up === url ? tab.upgraded.orig : '';
+    w.loadURL(`comet://error?code=${code}&desc=${encodeURIComponent(desc)}&url=${encodeURIComponent(url)}` + (up ? `&http=${encodeURIComponent(up)}` : ''));
   });
   w.on('render-process-gone', () => { tab.title = 'Page crashed'; upd(); });
   w.on('will-navigate', (e, url) => { if (/^magnet:/i.test(url)) { e.preventDefault(); offerMagnet(ctx, url); } else if (!/^(https?|comet|file|about|blob|data):/i.test(url)) e.preventDefault(); });
@@ -263,6 +265,7 @@ function createWindow(kind, profileId) {
   else ctx.ses = session.fromPartition((kind === 'tor' ? 'tor-' : 'private-') + id);
   if (kind === 'tor') ctx.ses.setProxy({ proxyRules: 'socks5://127.0.0.1:1' }).catch(() => {}); // nothing leaks until Tor is ready
   setupSession(ctx.ses, ctx);
+  if (kind === 'normal') for (const x of profiles.data(ctx.profileId).lib.get('extensions', [])) ctx.ses.loadExtension(x.path, { allowFileAccess: false }).catch((err) => console.error('extension', x.path, err.message));
 
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const opts = {
@@ -328,12 +331,13 @@ function registerIpc() {
     torAvailable: tor.available(), engineAvailable: aria.available(), name: os.userInfo().username,
     adblockCount: hooks.set.size, blocked: hooks.blockedCount,
   }));
-  handle('settings:get', () => ({ ...settings.data, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
+  handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
   handle('settings:set', (ctx, e, patch) => {
-    const ok = { engine: (v) => ENGINES[v], adblock: (v) => typeof v === 'boolean', connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
+    const bool = (v) => typeof v === 'boolean';
+    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, accent: (v) => ACCENTS[v], connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
       simultaneous: (v) => Number.isInteger(v) && v >= 1 && v <= 10 };
     for (const [k, v] of Object.entries(patch || {})) if (ok[k] && ok[k](v)) settings.data[k] = v;
-    settings.save(); aria.applySettings(); return settings.data;
+    settings.save(); aria.applySettings(); broadcast('theme', ACCENTS[settings.get('accent')]); for (const c of ctxs.values()) pushState(c); return settings.data;
   });
   handle('settings:folder', async (ctx) => {
     const r = await dialog.showOpenDialog(ctx.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.get('folder') });
@@ -453,6 +457,31 @@ function registerIpc() {
     ];
     Menu.buildFromTemplate(tpl).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
   });
+  handle('menu:shield', (ctx, e, x, y) => {
+    const n = ctx.active ? ctx.active.blocked : 0;
+    Menu.buildFromTemplate([
+      { label: n ? `${n} ads and trackers blocked on this page` : 'Nothing blocked on this page', enabled: false },
+      { type: 'separator' },
+      { label: 'Block ads and trackers', type: 'checkbox', checked: !!settings.get('adblock'), click: (mi) => { settings.set('adblock', mi.checked); for (const c of ctxs.values()) pushState(c); } },
+      { label: 'Privacy settings…', click: () => openInternal(ctx, 'comet://settings#privacy') },
+    ]).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
+  });
+  handle('err:http', (ctx, e, url) => { if (ctx.active && /^http:/.test(url)) ctx.active.view.webContents.loadURL(url); });
+  handle('ext:list', (ctx) => (libOf(ctx) ? libOf(ctx).get('extensions', []).map((x) => ({ path: x.path, name: x.name, version: x.version })) : null));
+  handle('ext:add', async (ctx) => {
+    const lib = libOf(ctx); if (!lib) throw new Error('Extensions are only available in normal windows.');
+    const r = await dialog.showOpenDialog(ctx.win, { title: 'Choose an unpacked extension folder', properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const ext = await ctx.ses.loadExtension(r.filePaths[0], { allowFileAccess: false });
+    const list = lib.get('extensions', []).filter((x) => x.path !== r.filePaths[0]);
+    list.push({ path: r.filePaths[0], name: ext.name, version: ext.version }); lib.set('extensions', list);
+    return { name: ext.name };
+  });
+  handle('ext:remove', async (ctx, e, p) => {
+    const lib = libOf(ctx); if (!lib) return;
+    const x = ctx.ses.getAllExtensions().find((q) => q.path === p); if (x) await ctx.ses.removeExtension(x.id);
+    lib.set('extensions', lib.get('extensions', []).filter((q) => q.path !== p));
+  });
   handle('menu:profiles', (ctx, e, x, y) => {
     const tpl = [];
     if (ctx.kind === 'normal') {
@@ -554,7 +583,7 @@ if (SMOKE) app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const root = app.getPath('userData');
   settings = new JsonStore(path.join(root, 'settings.json'), {
-    engine: 'duckduckgo', adblock: true, connections: 16, simultaneous: 5, uploadLimit: '0',
+    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: false, accent: 'space', connections: 16, simultaneous: 5, uploadLimit: '0',
     folder: path.join(app.getPath('downloads'), 'Comet Downloads'),
   });
   fs.mkdirSync(settings.get('folder'), { recursive: true });
@@ -566,6 +595,13 @@ app.whenReady().then(async () => {
       const t = o.tab; if (t.videos.some((x) => x.url === v.url) || t.videos.length >= 30) return;
       t.videos.push(v); if (o.ctx.active === t) pushState(o.ctx);
     },
+    onBlock: (wcId) => {
+      const o = owners.get(wcId); if (!o || o.role !== 'tab') return;
+      o.tab.blocked = (o.tab.blocked || 0) + 1;
+      if (!o.ctx.blockTimer) o.ctx.blockTimer = setTimeout(() => { o.ctx.blockTimer = null; pushState(o.ctx); }, 600);
+    },
+    topUrl: (wcId) => { const o = owners.get(wcId); return o && o.role === 'tab' ? o.tab.url : ''; },
+    onUpgrade: (wcId, up, orig) => { const o = owners.get(wcId); if (o && o.role === 'tab') o.tab.upgraded = { up, orig }; },
   });
   aria = new Aria({ binDir: resBin(), dataDir: path.join(root, 'engine'), trackersFile: trackersFile(), getSettings });
   aria.on('update', (list) => broadcast('downloads', list));
