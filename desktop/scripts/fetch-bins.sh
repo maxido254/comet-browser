@@ -6,14 +6,22 @@ OS="$1"; DEST="$(cd "$(dirname "$0")/.." && pwd)/resources"; BIN="$DEST/bin"
 mkdir -p "$BIN"; T="$(mktemp -d)"
 
 echo "== aria2"
-if [ "$OS" = win ]; then REPO=aria2/aria2; PAT='win-64bit'; else REPO=q3aql/aria2-static-builds; PAT='linux-gnu-64bit'; fi
-URL=$(gh api "repos/$REPO/releases/latest" --jq ".assets[].browser_download_url" 2>/dev/null | grep -E "$PAT" | head -n1)
-if [ -n "$URL" ] && curl -fsSL -o "$T/aria" "$URL"; then
-  mkdir -p "$T/a"
-  case "$URL" in *.zip) unzip -q "$T/aria" -d "$T/a" ;; *.tar.bz2) tar -xjf "$T/aria" -C "$T/a" ;; *.tar.gz) tar -xzf "$T/aria" -C "$T/a" ;; esac
+if [ "$OS" = win ]; then REPO=aria2/aria2; PAT='win-64bit'; FALL="https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
+else REPO=q3aql/aria2-static-builds; PAT='linux-gnu-64bit'; FALL="https://github.com/q3aql/aria2-static-builds/releases/download/v1.37.0/aria2-1.37.0-linux-gnu-64bit-build1.tar.bz2"; fi
+CANDS=$(gh api "repos/$REPO/releases/latest" --jq ".assets[].browser_download_url" 2>&1 | grep -E "^https.*$PAT" | head -n2)
+echo "candidates: $CANDS $FALL"
+for URL in $CANDS $FALL; do
+  rm -rf "$T/a" "$T/aria"; mkdir -p "$T/a"
+  curl -fsSL -o "$T/aria" "$URL" || { echo "download failed: $URL"; continue; }
+  case "$URL" in
+    *.zip) python3 -c "import zipfile,sys;zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$T/aria" "$T/a" ;;
+    *.tar.bz2) tar -xjf "$T/aria" -C "$T/a" ;;
+    *.tar.gz) tar -xzf "$T/aria" -C "$T/a" ;;
+  esac
   F=$(find "$T/a" -type f \( -name aria2c -o -name aria2c.exe \) | head -n1)
-  if [ -n "$F" ]; then cp "$F" "$BIN/"; chmod +x "$BIN"/aria2c* ; echo "aria2 ok: $URL"; fi
-else echo "::warning::aria2 not fetched"; fi
+  if [ -n "$F" ]; then cp "$F" "$BIN/"; chmod +x "$BIN"/aria2c*; echo "aria2 ok: $URL"; break; else echo "no aria2c inside $URL"; find "$T/a" | head; fi
+done
+[ -f "$BIN/aria2c" ] || [ -f "$BIN/aria2c.exe" ] || echo "::warning::aria2 not fetched"
 
 echo "== trackers"
 curl -fsSL -o "$DEST/trackers.txt" https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt || { echo "::warning::tracker list not fetched"; : > "$DEST/trackers.txt"; }
