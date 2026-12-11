@@ -42,7 +42,8 @@ function isThirdParty(topUrl, reqUrl) {
 const MEDIA_SKIP = /mpegurl|mp2t|dash\+xml/i;
 
 class Hooks {
-  constructor({ file, getSettings, onVideo, onBlock, topUrl, onUpgrade }) {
+  constructor({ file, getSettings, onVideo, onBlock, topUrl, onUpgrade, onHls }) {
+    this.onHls = onHls || (() => {});
     this.file = file; this.getSettings = getSettings; this.onVideo = onVideo; this.onBlock = onBlock || (() => {}); this.topUrl = topUrl || (() => ''); this.onUpgrade = onUpgrade || (() => {});
     this.set = new Set(); this.blockedCount = 0;
   }
@@ -86,6 +87,7 @@ class Hooks {
         if (d.webContentsId && (d.statusCode === 200 || d.statusCode === 206)) {
           const h = {}; for (const k of Object.keys(d.responseHeaders || {})) h[k.toLowerCase()] = [].concat(d.responseHeaders[k])[0];
           const type = String(h['content-type'] || '').split(';')[0].trim().toLowerCase();
+          if ((/mpegurl/.test(type) || /\.m3u8(\?|#|$)/i.test(d.url)) && /^https?:/i.test(d.url) && d.resourceType !== 'mainFrame') this.onHls(d.webContentsId, d.url);
           if ((type.startsWith('video/') || type.startsWith('audio/')) && !MEDIA_SKIP.test(type) && /^https?:/i.test(d.url) && !/[?&](range|bytestart)=|videoplayback/i.test(d.url)) {
             const cr = /\/(\d+)$/.exec(h['content-range'] || '');
             const size = cr ? Number(cr[1]) : Number(h['content-length'] || 0);

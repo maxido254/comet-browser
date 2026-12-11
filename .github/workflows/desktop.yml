@@ -42,7 +42,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Unit tests
         run: |
-          for t in test/*.test.js; do node "$t" || exit 1; done
+          npm test
       - name: Smoke test (starts the real app)
         if: matrix.name == 'linux'
         run: |

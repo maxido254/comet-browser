@@ -22,13 +22,14 @@ const { JsonStore } = require('./store');
 const { Profiles } = require('./profiles');
 const { Aria } = require('./aria');
 const { Tor } = require('./tor');
+const { Hls } = require('./hls');
 const { Hooks } = require('./hooks');
 const { resolveInput, originOf, displayUrl, ENGINES } = require('./nav');
 const ft = require('./filetypes');
 
 const ACCENTS = { space: '#8FD6FF', amber: '#FFC98A', violet: '#B79CFF', mint: '#7EE0B0', rose: '#FF9AA8' };
 const TAB_H = 40; const TOOL_H = 46; const INFO_H = 44; const SIDE_W = 260; const VID_H = 150;
-let profiles; let settings; let aria; let tor; let hooks;
+let profiles; let settings; let aria; let tor; let hooks; let hls;
 const ctxs = new Map(); // window id -> ctx
 const owners = new Map(); // webContents id -> { ctx, role, tab }
 let tabSeq = 1;
@@ -168,7 +169,7 @@ function newTab(ctx, input, activate = true) {
   w.on('page-favicon-updated', (_e, f) => { tab.favicon = f[0] || ''; upd(); });
   w.on('did-start-loading', () => { tab.loading = true; upd(); });
   w.on('did-stop-loading', () => { tab.loading = false; tab.url = w.getURL(); if (!tab.title) tab.title = tab.url; upd(); });
-  w.on('did-navigate', (_e, url) => { tab.url = url; tab.videos = []; tab.blocked = 0; setTimeout(() => addHistory(ctx, tab), 800); upd(); });
+  w.on('did-navigate', (_e, url) => { tab.url = url; tab.videos = []; tab.hlsSeen = new Set(); tab.blocked = 0; setTimeout(() => addHistory(ctx, tab), 800); upd(); });
   w.on('did-navigate-in-page', (_e, url) => { tab.url = url; upd(); });
   w.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3 || /^comet:/.test(url)) return;
@@ -325,7 +326,43 @@ function handle(name, fn) {
   });
 }
 
+const MEDIA_MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', aac: 'audio/aac' };
+async function streamHeaders(ses, url, pageUrl) {
+  const h = { 'User-Agent': ses.getUserAgent() };
+  if (/^https?:/.test(pageUrl || '')) h.Referer = pageUrl;
+  const ck = await ses.cookies.get({ url }).catch(() => []);
+  if (ck.length) { h.Cookie = ck.map((c) => c.name + '=' + c.value).join('; '); h['X-Cookie-Host'] = new URL(url).hostname; }
+  return h;
+}
+// A streamed video: look inside the playlist and list each quality on offer.
+async function addHls(wcId, url) {
+  const o = owners.get(wcId); if (!o || o.role !== 'tab' || o.ctx.kind === 'tor') return; // Tor windows never use the direct downloader
+  const t = o.tab; t.hlsSeen = t.hlsSeen || new Set(); const key = url.split('#')[0];
+  if (t.hlsSeen.has(key) || t.hlsSeen.size > 30) return; t.hlsSeen.add(key);
+  const found = await hls.probe(key, await streamHeaders(o.ctx.ses, key, t.url));
+  const title = (t.title || 'Video').slice(0, 40);
+  for (const f of found.slice(0, 6)) {
+    if (t.videos.length >= 30 || t.videos.some((v) => v.url === f.url)) continue;
+    t.videos.push({ url: f.url, label: title + (f.label ? ' · ' + f.label : ''), mime: 'application/vnd.apple.mpegurl', size: 0, hls: true });
+  }
+  if (o.ctx.active === t) pushState(o.ctx);
+}
+
+const allItems = () => aria.list().concat(hls.list());
 function registerIpc() {
+  ipcMain.on('vid:dom', (e, urls) => {
+    const o = ctxFor(e); if (!o || o.role !== 'tab' || o.ctx.kind === 'tor' || !Array.isArray(urls)) return;
+    const t = o.tab;
+    for (const u of urls.slice(0, 40)) {
+      if (typeof u !== 'string' || !/^https?:/i.test(u)) continue;
+      const path0 = u.split('?')[0].split('#')[0].toLowerCase();
+      if (/\.m3u8$/.test(path0)) { addHls(e.sender.id, u); continue; }
+      const ext = path0.split('.').pop();
+      if (!MEDIA_MIME[ext] || t.videos.some((v) => v.url === u) || t.videos.length >= 30) continue;
+      t.videos.push({ url: u, mime: MEDIA_MIME[ext], size: 0 });
+    }
+    if (o.ctx.active === t) pushState(o.ctx);
+  });
   handle('app:info', (ctx) => ({
     version: VERSION, platform: process.platform, kind: ctx.kind, profile: profileInfo(ctx), profiles: profiles.list(),
     torAvailable: tor.available(), engineAvailable: aria.available(), name: os.userInfo().username,
@@ -409,7 +446,7 @@ function registerIpc() {
     ctx.infobar = null; layout(ctx); pushState(ctx); return { ok: true };
   });
   // downloads / torrents
-  handle('dl:list', () => aria.list());
+  handle('dl:list', () => allItems());
   handle('dl:add', async (ctx, e, text) => {
     const t = String(text || '').trim();
     if (/^magnet:\?/i.test(t)) return aria.addMagnet(t);
@@ -423,16 +460,19 @@ function registerIpc() {
     const st = fs.statSync(r.filePaths[0]); if (st.size > 8 * 1024 * 1024) throw new Error('That torrent file is too large.');
     return aria.addTorrentFile(fs.readFileSync(r.filePaths[0]));
   });
-  handle('dl:pause', (c, e, g) => aria.pause(g)); handle('dl:resume', (c, e, g) => aria.resume(g));
-  handle('dl:pauseAll', () => aria.pauseAll()); handle('dl:resumeAll', () => aria.resumeAll());
-  handle('dl:remove', (c, e, g, del) => aria.remove(g, !!del)); handle('dl:clear', () => aria.clearFinished());
-  handle('dl:open', (c, e, g) => { const it = aria.items.get(g); if (it && it.path && it.status === 'complete') shell.openPath(it.path); });
-  handle('dl:show', (c, e, g) => { const it = aria.items.get(g); if (it && it.path) shell.showItemInFolder(it.path); });
+  const isHls = (g) => String(g).startsWith('hls-');
+  handle('dl:pause', (c, e, g) => (isHls(g) ? hls.pause(g) : aria.pause(g))); handle('dl:resume', (c, e, g) => (isHls(g) ? hls.resume(g) : aria.resume(g)));
+  handle('dl:pauseAll', () => { hls.list().forEach((i) => hls.pause(i.gid)); return aria.pauseAll(); }); handle('dl:resumeAll', () => { hls.list().forEach((i) => hls.resume(i.gid)); return aria.resumeAll(); });
+  handle('dl:remove', (c, e, g, del) => (isHls(g) ? hls.remove(g) : aria.remove(g, !!del))); handle('dl:clear', () => { hls.clearFinished(); return aria.clearFinished(); });
+  const findItem = (g) => allItems().find((i) => i.gid === g);
+  handle('dl:open', (c, e, g) => { const it = findItem(g); if (it && it.path && it.status === 'complete') shell.openPath(it.path); });
+  handle('dl:show', (c, e, g) => { const it = findItem(g); if (it && it.path) shell.showItemInFolder(it.path); });
   // videos
   handle('vid:toggle', (ctx) => toggleVideos(ctx));
   handle('vid:list', (ctx) => (ctx.active ? ctx.active.videos : []));
   handle('vid:download', async (ctx, e, url) => {
-    if (!ctx.active || !ctx.active.videos.some((v) => v.url === url)) return;
+    const v = ctx.active && ctx.active.videos.find((x) => x.url === url); if (!v) return;
+    if (v.hls) return hls.add({ url, name: v.label, headers: await streamHeaders(ctx.ses, url, ctx.active.url) });
     const cookies = await ctx.ses.cookies.get({ url }).catch(() => []);
     if (ctx.kind === 'tor' || !aria.available()) return ctx.active.view.webContents.downloadURL(url);
     return aria.addUrl({ url, referer: ctx.active.url, cookies, userAgent: ctx.ses.getUserAgent() });
@@ -600,11 +640,14 @@ app.whenReady().then(async () => {
       o.tab.blocked = (o.tab.blocked || 0) + 1;
       if (!o.ctx.blockTimer) o.ctx.blockTimer = setTimeout(() => { o.ctx.blockTimer = null; pushState(o.ctx); }, 600);
     },
+    onHls: (wcId, url) => addHls(wcId, url),
     topUrl: (wcId) => { const o = owners.get(wcId); return o && o.role === 'tab' ? o.tab.url : ''; },
     onUpgrade: (wcId, up, orig) => { const o = owners.get(wcId); if (o && o.role === 'tab') o.tab.upgraded = { up, orig }; },
   });
   aria = new Aria({ binDir: resBin(), dataDir: path.join(root, 'engine'), trackersFile: trackersFile(), getSettings });
-  aria.on('update', (list) => broadcast('downloads', list));
+  hls = new Hls({ getFolder: () => settings.get('folder') });
+  aria.on('update', () => broadcast('downloads', allItems()));
+  hls.on('update', () => broadcast('downloads', allItems()));
   tor = new Tor({ binDir: resBin(), dataDir: path.join(root, 'tor-data') });
   tor.on('state', (s) => broadcast('tor', { ...s, available: true }));
   serveComet(session.defaultSession);

@@ -32,6 +32,17 @@ if (location.protocol === 'comet:') {
     const b = e.target && e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
     if (b && e.isTrusted) { try { report(b.form || document); } catch (_) { /* ignore */ } }
   }, true);
+  // Look for videos the page lists in its own tags (read-only; the page can't reach this).
+  const scanVideos = () => {
+    try {
+      const out = new Set(); const add = (u) => { if (u && /^https?:/i.test(u)) out.add(u); };
+      document.querySelectorAll('video,audio').forEach((v) => { add(v.currentSrc); add(v.src); });
+      document.querySelectorAll('video source[src],audio source[src]').forEach((s) => add(s.src));
+      document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]').forEach((m) => add(m.content));
+      if (out.size) ipcRenderer.send('vid:dom', [...out].slice(0, 40));
+    } catch (_) { /* ignore */ }
+  };
+  if (window === window.top) { addEventListener('DOMContentLoaded', () => setTimeout(scanVideos, 600)); addEventListener('load', () => setTimeout(scanVideos, 2500)); addEventListener('play', () => setTimeout(scanVideos, 300), true); }
   // Fill when the person clicks into a login field (never silently on page load).
   let filled = false;
   addEventListener('focusin', async (e) => {
