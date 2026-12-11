@@ -73,6 +73,7 @@ fun VideoDock(tab: BrowserTab, onDownload: (VideoItem) -> Unit) {
                             )
                             Text(
                                 v.ext.uppercase() + when {
+                                    v.hls -> " · streamed video"
                                     v.size > 0 -> " · " + Notifier.formatSize(v.size)
                                     v.size < 0 -> " · checking size…"
                                     else -> ""

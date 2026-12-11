@@ -426,7 +426,7 @@ private fun BrowserPage(
             if (!imeUp) {
                 VideoDock(tab) { v ->
                     host.onDownload(
-                        DownloadRequest(v.url, tab.headersFor(v.url), v.label, null, tab.incognito)
+                        DownloadRequest(v.url, tab.headersFor(v.url), if (v.hls) v.label + ".mp4" else v.label, null, tab.incognito)
                     )
                 }
             }

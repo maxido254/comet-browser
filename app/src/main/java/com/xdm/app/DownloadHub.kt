@@ -30,7 +30,7 @@ import java.util.UUID
  * order it was added, and starts by itself when a slot frees up.
  */
 object DownloadHub {
-    enum class Kind { HTTP, TORRENT }
+    enum class Kind { HTTP, TORRENT, HLS }
     enum class State { QUEUED, RUNNING, SAVING, PAUSED, DONE, FAILED }
 
     data class Item(
@@ -63,6 +63,7 @@ object DownloadHub {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val jobs = mutableMapOf<String, Job>()
     private val http = SegmentedDownloader()
+    private val hls = com.xdm.app.engine.HlsDownloader()
     private val torrents = TorrentEngine()
     private val fetcher = OkHttpClient.Builder().addNetworkInterceptor(SecureHttp.guard).build()
     private val smooth = mutableMapOf<String, Double>()
@@ -123,8 +124,12 @@ object DownloadHub {
             addTorrentFromUrl(text, headers, incognito)
             return
         }
-        val kind = if (isMagnet) Kind.TORRENT else Kind.HTTP
+        val isHls = !isMagnet && text.substringBefore('?').substringBefore('#').endsWith(".m3u8", ignoreCase = true)
+        val kind = if (isMagnet) Kind.TORRENT else if (isHls) Kind.HLS else Kind.HTTP
         val name = if (isMagnet) "Fetching torrent info"
+        else if (isHls) uniqueName(
+            FileTypes.sanitize((fileName ?: "video").substringBeforeLast('.', fileName ?: "video")).ifEmpty { "video" } + ".mp4", null,
+        )
         else uniqueName(FileTypes.sanitize(fileName ?: guessName(text)).ifEmpty { "download" }, null)
         val item = Item(
             id = UUID.randomUUID().toString(), source = text, name = name, kind = kind,
@@ -235,8 +240,9 @@ object DownloadHub {
         synchronized(this) { jobs.remove(id) }?.cancel()
         _items.update { list -> list.filterNot { it.id == id } }
         smooth.remove(id)
-        if (item.state != State.DONE && item.kind == Kind.HTTP) {
+        if (item.state != State.DONE && item.kind != Kind.TORRENT) {
             File(dir, item.name).delete()
+            File(dir, item.name + ".part").delete()
             File(dir, item.name + ".maxx").delete()
         }
         pump()
@@ -296,6 +302,12 @@ object DownloadHub {
                         item.connections, item.headers, Settings.autoTune,
                     ) { p ->
                         progress(item.id, p.done, p.total, p.bytesPerSec) { it }
+                    }
+                    Kind.HLS -> {
+                        val finalName = hls.download(item.source, item.headers, dir, item.name) { d, t, sp ->
+                            progress(item.id, d, t, sp) { it }
+                        }
+                        if (finalName != item.name) update(item.id) { it.copy(name = finalName) }
                     }
                     Kind.TORRENT -> torrents.downloadTorrent(item.source, dir) { s ->
                         progress(item.id, s.done, s.total, s.bytesPerSec) { it.copy(name = s.name, peers = s.peers) }

@@ -213,6 +213,7 @@ class BrowserTab(
                 }
                 val target = request.url.toString()
                 if (!request.isForMainFrame && VideoSniffer.looksLikeMedia(target)) view.post { addVideo(target) }
+                if (!request.isForMainFrame && VideoSniffer.isHls(target)) view.post { addHls(target) }
                 return null
             }
 
@@ -282,6 +283,28 @@ class BrowserTab(
         }
     }
 
+    private val hlsProbe = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "comet-hls-probe").apply { isDaemon = true } }
+    private val hlsTool = com.xdm.app.engine.HlsDownloader()
+
+    /** A streamed video: look inside the playlist (off the main thread) and list each quality on offer. */
+    private fun addHls(u: String) {
+        if (videos.size >= 40) return
+        val key = u.substringBefore('#')
+        if (!seen.add(key)) return
+        val headers = headersFor(key)
+        val pageTitle = title
+        hlsProbe.execute {
+            val found = hlsTool.probe(key, headers)
+            scanHandler.post {
+                for ((label, link) in found.take(6)) {
+                    if (videos.size >= 40 || videos.any { it.url == link }) continue
+                    val name = pageTitle.take(40).ifBlank { "Video" } + (if (label.isNotEmpty()) " · $label" else "")
+                    videos.add(VideoItem(link, name, "mp4", hls = true).also { it.size = 0 })
+                }
+            }
+        }
+    }
+
     private fun addVideo(u: String) {
         if (videos.size >= 40 || !u.startsWith("http", true) || !VideoSniffer.looksLikeMedia(u)) return
         val key = u.substringBefore('#')
@@ -302,7 +325,7 @@ class BrowserTab(
             lastScan = now
             web.evaluateJavascript(VideoSniffer.SCAN_JS) { raw ->
                 val json = try { org.json.JSONTokener(raw).nextValue() as? String } catch (_: Exception) { null }
-                VideoSniffer.parse(json).forEach { addVideo(it) }
+                VideoSniffer.parse(json).forEach { if (VideoSniffer.isHls(it)) addHls(it) else addVideo(it) }
             }
         }, delayMs)
     }

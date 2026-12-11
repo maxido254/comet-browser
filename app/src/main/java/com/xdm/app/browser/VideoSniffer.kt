@@ -13,6 +13,8 @@ class VideoItem(
     val url: String,
     val label: String,
     val ext: String,
+    /** True for a streamed video (HLS playlist); it is joined into one file when downloaded. */
+    val hls: Boolean = false,
 ) {
     /** Size in bytes once the server has told us; -1 until then, 0 if it won't say. */
     @Volatile var size: Long = -1
@@ -23,8 +25,8 @@ class VideoItem(
  * malicious pages). Two sources are used: the addresses the page loads, which the browser reports,
  * and a read-only scan of the page's own <video>, <audio> and <source> tags.
  *
- * Only plain files are listed. Streams made of many small pieces (HLS ".m3u8") can't be saved as one
- * file by this version, so they are left out rather than offered and saved wrongly.
+ * Plain files are listed directly. Streamed videos (HLS ".m3u8") are looked at by the tab, which lists each
+ * quality it offers; live and copy-protected streams are left out.
  */
 object VideoSniffer {
     private val mediaExt = setOf("mp4", "m4v", "webm", "mkv", "mov", "3gp", "flv", "avi", "mp3", "m4a", "ogg", "opus", "wav", "aac")
@@ -37,6 +39,9 @@ document.querySelectorAll('video source[src],audio source[src]').forEach(functio
 document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"],meta[property="og:audio"]').forEach(function(m){add(m.content);});
 try{performance.getEntriesByType('resource').slice(-300).forEach(function(e){add(e.name);});}catch(e){}
 return JSON.stringify(out.slice(0,200));}catch(e){return '[]';}})()"""
+
+    fun isHls(url: String): Boolean =
+        url.startsWith("http", ignoreCase = true) && url.substringBefore('?').substringBefore('#').lowercase().endsWith(".m3u8")
 
     /** Does this address look like a downloadable media file? */
     fun looksLikeMedia(url: String): Boolean {
