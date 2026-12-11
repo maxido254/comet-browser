@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src comet:; img-src https: http: data: comet:; style-src comet: 'unsafe-inline'; script-src comet:; font-src comet:">
+<title>New Tab</title><link rel="stylesheet" href="comet://static/common.css"><style>body{background:radial-gradient(ellipse at 80% -10%,#14244a 0%,#070A11 55%);display:flex;flex-direction:column;min-height:100%}
+.hero{flex:1;display:flex;flex-direction:column;align-items:center;padding-top:9vh}
+.hero img{width:96px;opacity:.95}
+h1.g{font-weight:300;font-size:34px;margin:14px 0 22px}
+.sb{width:min(620px,86vw);display:flex;align-items:center;gap:10px;background:var(--surf);border:1px solid var(--line);border-radius:99px;padding:6px 8px 6px 18px}
+.sb:focus-within{border-color:var(--pri);box-shadow:0 0 0 3px #8fd6ff22}
+.sb input{flex:1;background:none;border:0;outline:0;font-size:15px;padding:8px 0}
+.sh{width:min(660px,90vw);margin-top:34px}
+.sh h3{font-weight:500;font-size:14px;color:var(--dim);margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.tile{position:relative;background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:16px 8px 12px;display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;color:var(--fg)}
+.tile:hover{background:var(--surf2);text-decoration:none}
+.tile span.n{font-size:12.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .rm{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;display:none;align-items:center;justify-content:center;color:var(--dim)}
+.tile:hover .rm{display:flex}.tile .rm:hover{background:#2a3a5e;color:var(--fg)}
+.tile.add{border-style:dashed;color:var(--dim)}
+.note{margin-top:26px;max-width:520px;text-align:center;color:var(--dim);font-size:13px}
+.note b{color:var(--fg);font-weight:500}
+footer{text-align:center;color:var(--dim);font-size:12px;padding:18px}
+footer a{color:var(--dim)}footer a:hover{color:var(--pri)}
+@media(max-width:560px){.grid{grid-template-columns:repeat(2,1fr)}}</style></head>
+<body class="page" data-page="newtab"><div class="hero"><img src="comet://static/emblem.png" alt=""><h1 class="g" id="greet"></h1>
+<form class="sb" id="f"><span id="si"></span><input id="q" autofocus autocomplete="off" placeholder="Search with Comet or enter address"></form>
+<div class="note" id="note" hidden></div>
+<div class="sh" id="shw"><h3>Shortcuts</h3><div class="grid" id="grid"></div></div></div>
+<footer id="foot"></footer><script src="comet://static/common.js"></script><script src="comet://static/p-newtab.js"></script></body></html>

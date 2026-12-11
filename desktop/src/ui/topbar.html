@@ -1,0 +1,49 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src comet:; img-src https: http: data: comet:; style-src comet: 'unsafe-inline'; script-src comet:; font-src comet:"><title>topbar</title>
+<link rel="stylesheet" href="comet://static/common.css">
+<style>
+body{background:var(--bar);user-select:none;display:flex;flex-direction:column}
+#tabs{height:40px;display:flex;align-items:flex-end;padding:6px 8px 0 8px;gap:2px;-webkit-app-region:drag;background:#090e1a}
+body.win #tabs{padding-right:150px}
+.tab{-webkit-app-region:no-drag;height:34px;width:210px;min-width:60px;flex:0 1 210px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-radius:10px 10px 0 0;color:var(--dim);cursor:default;position:relative}
+.tab:hover{background:#101830}
+.tab.active{background:var(--bar);color:var(--fg)}
+.tab .t{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px}
+.tab .fv{width:16px;height:16px;border-radius:4px;flex:none;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--pri);background:var(--surf2);overflow:hidden}
+.tab .fv img{width:100%;height:100%}
+.tab .cl{width:20px;height:20px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--dim);flex:none}
+.tab .cl:hover{background:#243456;color:var(--fg)}
+.tab .cl svg{width:13px;height:13px}
+.spin{width:14px;height:14px;border:2px solid #243456;border-top-color:var(--pri);border-radius:50%;animation:s .8s linear infinite;flex:none}
+@keyframes s{to{transform:rotate(360deg)}}
+#plus{-webkit-app-region:no-drag;width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--dim);margin:0 0 2px 4px;flex:none}
+#plus:hover{background:#16203a;color:var(--fg)}
+#tool{height:46px;display:flex;align-items:center;gap:4px;padding:0 10px;background:var(--bar);border-bottom:1px solid var(--line)}
+.ib{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--dim);position:relative;flex:none}
+.ib:hover:not(:disabled){background:#17223a;color:var(--fg)}
+.ib:disabled{opacity:.35;cursor:default}
+.ib.on{color:var(--sec)}#star.on svg{fill:var(--sec)}
+.badge{position:absolute;top:2px;right:0;background:var(--pri);color:#041018;font-size:10px;font-weight:700;border-radius:99px;padding:0 5px;min-width:16px;text-align:center}
+#omni{flex:1;min-width:80px;height:34px;border-radius:99px;background:#0a1020;border:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 6px 0 12px}
+#omni:focus-within{border-color:var(--pri)}
+#omni input{flex:1;min-width:0;background:none;border:0;outline:0;font-size:13.5px}
+#omni .lk{color:var(--ok);display:flex}
+#omni .lk.warn{color:var(--dim)}
+#av{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;color:#041018;margin:0 2px}
+#info{height:44px;display:none;align-items:center;gap:12px;padding:0 14px;background:#12213a;border-bottom:1px solid var(--line)}
+#info.show{display:flex}
+#info input{background:#0a1020;border:1px solid var(--line);border-radius:8px;padding:6px 10px;outline:0;width:200px}
+.sp{flex:1}
+</style></head><body>
+<div id="tabs"></div>
+<div id="tool">
+  <button class="ib" id="back" title="Back"></button><button class="ib" id="fwd" title="Forward"></button><button class="ib" id="rel" title="Reload"></button>
+  <div id="omni"><span class="lk" id="lk"></span><input id="url" spellcheck="false" placeholder="Search with Comet or enter address"><button class="ib" id="star" title="Bookmark this page" style="width:28px;height:28px"></button><button class="ib" id="share" title="Copy link" style="width:28px;height:28px"></button></div>
+  <button class="ib" id="vid" title="Videos on this page"></button>
+  <button class="ib" id="bk" title="Bookmarks"></button>
+  <button class="ib" id="dl" title="Downloads"></button>
+  <button class="ib" id="prof" title="Profile"><span id="av"></span></button>
+  <button class="ib" id="more" title="Menu"></button>
+</div>
+<div id="info"></div>
+<script src="comet://static/common.js"></script><script src="comet://static/topbar.js"></script>
+</body></html>

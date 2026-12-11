@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src comet:; img-src https: http: data: comet:; style-src comet: 'unsafe-inline'; script-src comet:; font-src comet:"><title>Bookmarks</title><link rel="stylesheet" href="comet://static/common.css">
+<style>body{background:var(--bar);border-right:1px solid var(--line);display:flex;flex-direction:column}
+header{padding:14px 16px 8px;font-weight:500;display:flex;align-items:center;gap:8px}
+#list{flex:1;overflow:auto;padding:4px 8px}
+.bm{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;cursor:pointer;position:relative}
+.bm:hover{background:var(--surf2)}
+.bm .x{display:none;position:absolute;right:6px;color:var(--dim)}.bm:hover .x{display:flex}
+footer{padding:10px 16px;border-top:1px solid var(--line)}
+</style></head><body><header id="hd"></header><div id="list"></div><footer><a href="#" id="more">More bookmarks…</a></footer>
+<script src="comet://static/common.js"></script><script src="comet://static/sidebar.js"></script></body></html>

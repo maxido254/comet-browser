@@ -1,0 +1,615 @@
+'use strict';
+const {
+  app, BrowserWindow, WebContentsView, Menu, session, protocol, ipcMain, dialog, shell, safeStorage, net, clipboard, screen, webContents,
+} = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { pathToFileURL } = require('url');
+
+const SMOKE = process.argv.includes('--smoke');
+const VERSION = app.getVersion();
+const UI = path.join(__dirname, '..', 'ui');
+const PRELOAD = path.join(__dirname, 'preload.js');
+const PAGES = new Set(['newtab', 'downloads', 'torrents', 'passwords', 'bookmarks', 'history', 'settings', 'about', 'torwait', 'error']);
+const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'comet', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+
+if (!SMOKE && !app.requestSingleInstanceLock()) { app.quit(); }
+
+const { JsonStore } = require('./store');
+const { Profiles } = require('./profiles');
+const { Aria } = require('./aria');
+const { Tor } = require('./tor');
+const { Hooks } = require('./hooks');
+const { resolveInput, originOf, displayUrl, ENGINES } = require('./nav');
+const ft = require('./filetypes');
+
+const TAB_H = 40; const TOOL_H = 46; const INFO_H = 44; const SIDE_W = 260; const VID_H = 150;
+let profiles; let settings; let aria; let tor; let hooks;
+const ctxs = new Map(); // window id -> ctx
+const owners = new Map(); // webContents id -> { ctx, role, tab }
+let tabSeq = 1;
+
+const resBin = () => (app.isPackaged ? path.join(process.resourcesPath, 'bin') : path.join(__dirname, '..', '..', 'resources', 'bin'));
+const trackersFile = () => (app.isPackaged ? path.join(process.resourcesPath, 'trackers.txt') : path.join(__dirname, '..', '..', 'resources', 'trackers.txt'));
+const getSettings = () => settings.data;
+
+function uniquePath(dir, name) {
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = path.extname(name); const base = name.slice(0, name.length - ext.length);
+  let p = path.join(dir, name); let i = 1;
+  while (fs.existsSync(p)) p = path.join(dir, `${base} (${i++})${ext}`);
+  return p;
+}
+
+// ---------- sessions ----------
+function serveComet(ses) {
+  ses.protocol.handle('comet', (req) => {
+    const u = new URL(req.url);
+    let file = null;
+    if (u.hostname === 'static') file = path.join(UI, 'static', decodeURIComponent(u.pathname));
+    else if (u.hostname === 'ui') file = path.join(UI, decodeURIComponent(u.pathname).replace(/^\/+/, '').replace(/[^a-z]/gi, '') + '.html');
+    else if (PAGES.has(u.hostname)) file = path.join(UI, 'pages', u.hostname + '.html');
+    if (!file || !path.resolve(file).startsWith(path.resolve(UI) + path.sep) || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+}
+
+const asked = new Map();
+function setupSession(ses, ctx) {
+  serveComet(ses);
+  hooks.attach(ses);
+  const ua = ctx.kind === 'tor' ? CHROME_UA : ses.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ comet-browser\/\S+/i, '').replace(/ Comet\/\S+/i, '');
+  ses.setUserAgent(ua);
+  ses.setPermissionCheckHandler((wc, perm) => ['fullscreen', 'clipboard-sanitized-write'].includes(perm));
+  ses.setPermissionRequestHandler(async (wc, perm, cb, details) => {
+    if (['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm)) return cb(true);
+    if (ctx.kind === 'tor' || !['media', 'geolocation', 'notifications'].includes(perm)) return cb(false);
+    const origin = originOf(details.requestingUrl || wc.getURL());
+    const key = ctx.id + origin + perm;
+    if (asked.has(key)) return cb(asked.get(key));
+    const label = { media: 'use your camera or microphone', geolocation: 'know your location', notifications: 'show notifications' }[perm];
+    const r = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Allow', 'Block'], defaultId: 1, cancelId: 1, message: `${new URL(origin || 'https://unknown').host} wants to ${label}.` });
+    asked.set(key, r.response === 0); cb(r.response === 0);
+  });
+  ses.on('will-download', (e, item, wc) => {
+    const url = item.getURL();
+    const nativeSave = () => {
+      const name = ft.resolveName({ suggested: item.getFilename(), url, mime: item.getMimeType(), disposition: item.getContentDisposition() });
+      item.setSavePath(uniquePath(settings.get('folder'), name));
+    };
+    if (ctx.kind === 'tor' || !aria.available() || !/^https?:/i.test(url)) return nativeSave();
+    e.preventDefault();
+    (async () => {
+      const cookies = await ses.cookies.get({ url }).catch(() => []);
+      const gid = await aria.addUrl({
+        url, referer: wc && wc.getURL && /^https?:/.test(wc.getURL()) ? wc.getURL() : '', cookies, userAgent: ses.getUserAgent(),
+        suggested: item.getFilename(), mime: item.getMimeType(), disposition: item.getContentDisposition(),
+      });
+      return gid;
+    })().then(() => broadcast('toast', 'Download started')).catch((err) => dialog.showErrorBox('Download failed', err.message));
+  });
+}
+
+// ---------- window / tab management ----------
+function topHeight(ctx) { return TAB_H + TOOL_H + (ctx.infobar ? INFO_H : 0); }
+function layout(ctx) {
+  if (!ctx.win || ctx.win.isDestroyed()) return;
+  const [w, h] = ctx.win.getContentSize();
+  const top = topHeight(ctx);
+  ctx.topbar.setBounds({ x: 0, y: 0, width: w, height: top });
+  const left = ctx.sidebarOpen ? SIDE_W : 0;
+  const bottom = ctx.videosOpen ? VID_H : 0;
+  if (ctx.sidebar) ctx.sidebar.setBounds({ x: 0, y: top, width: SIDE_W, height: Math.max(0, h - top - bottom) });
+  if (ctx.videos) ctx.videos.setBounds({ x: left, y: Math.max(top, h - bottom), width: Math.max(0, w - left), height: bottom });
+  for (const t of ctx.tabs) {
+    if (t === ctx.active) t.view.setBounds({ x: left, y: top, width: Math.max(0, w - left), height: Math.max(0, h - top - bottom) });
+    else t.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  }
+}
+
+function uiView(ctx, name) {
+  const view = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  owners.set(view.webContents.id, { ctx, role: 'ui' });
+  view.setBackgroundColor('#070A11');
+  view.webContents.loadURL('comet://ui/' + name);
+  return view;
+}
+
+function profileInfo(ctx) {
+  if (ctx.kind === 'tor') return { id: 'tor', name: 'Tor', color: '#B79CFF' };
+  if (ctx.kind === 'private') return { id: 'private', name: 'Private', color: '#B79CFF' };
+  const p = profiles.get(ctx.profileId); return p ? { id: p.id, name: p.name, color: p.color } : { id: '?', name: 'Me', color: '#8FD6FF' };
+}
+function libOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).lib : null; }
+function vaultOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).vault : null; }
+
+function pushState(ctx) {
+  if (!ctx.win || ctx.win.isDestroyed()) return;
+  const a = ctx.active; const lib = libOf(ctx);
+  const url = a ? a.url : '';
+  const state = {
+    kind: ctx.kind, platform: process.platform, profile: profileInfo(ctx),
+    tabs: ctx.tabs.map((t) => ({ id: t.id, title: t.title || 'New Tab', loading: t.loading, favicon: t.favicon, active: t === ctx.active })),
+    url: displayUrl(url), secure: /^https:/.test(url), internal: /^comet:/.test(url),
+    loading: !!(a && a.loading), canBack: !!(a && a.view.webContents.navigationHistory.canGoBack()), canFwd: !!(a && a.view.webContents.navigationHistory.canGoForward()),
+    bookmarked: !!(lib && /^https?:/.test(url) && lib.get('bookmarks').some((b) => b.url === url)),
+    canBookmark: !!lib, sidebarOpen: !!ctx.sidebarOpen, videoCount: a ? a.videos.length : 0, infobar: ctx.infobar,
+    version: VERSION,
+  };
+  ctx.topbar.webContents.send('e:state', state);
+  if (ctx.videos) ctx.videos.webContents.send('e:videos', a ? a.videos : []);
+}
+
+function addHistory(ctx, tab) {
+  const lib = libOf(ctx);
+  if (!lib || !/^https?:/.test(tab.url)) return;
+  const h = lib.get('history');
+  const last = h[0];
+  if (last && last.url === tab.url) { last.title = tab.title || last.title; last.t = Date.now(); }
+  else { h.unshift({ url: tab.url, title: tab.title || tab.url, t: Date.now() }); if (h.length > 3000) h.length = 3000; }
+  lib.set('history', h);
+}
+
+function newTab(ctx, input, activate = true) {
+  const wc = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, session: ctx.ses, spellcheck: true } });
+  const tab = { id: tabSeq++, view: wc, title: '', url: '', favicon: '', loading: false, videos: [] };
+  const w = wc.webContents;
+  owners.set(w.id, { ctx, role: 'tab', tab });
+  wc.setBackgroundColor('#070A11');
+  if (ctx.kind === 'tor') w.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  ctx.tabs.push(tab);
+  ctx.win.contentView.addChildView(wc);
+  const upd = () => pushState(ctx);
+  w.on('page-title-updated', (_e, t) => { tab.title = t; upd(); });
+  w.on('page-favicon-updated', (_e, f) => { tab.favicon = f[0] || ''; upd(); });
+  w.on('did-start-loading', () => { tab.loading = true; upd(); });
+  w.on('did-stop-loading', () => { tab.loading = false; tab.url = w.getURL(); if (!tab.title) tab.title = tab.url; upd(); });
+  w.on('did-navigate', (_e, url) => { tab.url = url; tab.videos = []; setTimeout(() => addHistory(ctx, tab), 800); upd(); });
+  w.on('did-navigate-in-page', (_e, url) => { tab.url = url; upd(); });
+  w.on('did-fail-load', (_e, code, desc, url, isMain) => {
+    if (!isMain || code === -3 || /^comet:/.test(url)) return;
+    w.loadURL(`comet://error?code=${code}&desc=${encodeURIComponent(desc)}&url=${encodeURIComponent(url)}`);
+  });
+  w.on('render-process-gone', () => { tab.title = 'Page crashed'; upd(); });
+  w.on('will-navigate', (e, url) => { if (/^magnet:/i.test(url)) { e.preventDefault(); offerMagnet(ctx, url); } else if (!/^(https?|comet|file|about|blob|data):/i.test(url)) e.preventDefault(); });
+  w.setWindowOpenHandler(({ url }) => {
+    if (/^magnet:/i.test(url)) { offerMagnet(ctx, url); return { action: 'deny' }; }
+    if (/^(https?|comet):/i.test(url)) newTab(ctx, url, true);
+    return { action: 'deny' };
+  });
+  w.on('context-menu', (_e, p) => contextMenu(ctx, tab, p));
+  w.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape' && tab.loading) w.stop();
+  });
+  w.on('destroyed', () => owners.delete(w.id));
+  if (activate) activateTab(ctx, tab);
+  const r = resolveInput(input || 'comet://newtab', settings.get('engine'));
+  if (ctx.kind === 'tor' && !ctx.torReady) tab.pendingUrl = r.url, w.loadURL('comet://torwait');
+  else w.loadURL(r.url).catch(() => {});
+  return tab;
+}
+
+function activateTab(ctx, tab) {
+  ctx.active = tab;
+  ctx.win.contentView.addChildView(tab.view); // brings it to the front
+  if (ctx.videos) ctx.win.contentView.addChildView(ctx.videos);
+  if (ctx.sidebar) ctx.win.contentView.addChildView(ctx.sidebar);
+  ctx.win.contentView.addChildView(ctx.topbar);
+  layout(ctx); pushState(ctx);
+  if (!/^comet:/.test(tab.url) && tab.url) tab.view.webContents.focus();
+}
+
+function closeTab(ctx, id) {
+  const i = ctx.tabs.findIndex((t) => t.id === id); if (i < 0) return;
+  const [tab] = ctx.tabs.splice(i, 1);
+  ctx.win.contentView.removeChildView(tab.view);
+  try { tab.view.webContents.close(); } catch (_) { /* gone */ }
+  if (!ctx.tabs.length) return ctx.win.close();
+  if (ctx.active === tab) activateTab(ctx, ctx.tabs[Math.min(i, ctx.tabs.length - 1)]);
+  else pushState(ctx);
+}
+
+function toggleSidebar(ctx, on) {
+  if (ctx.kind !== 'normal') return;
+  ctx.sidebarOpen = on === undefined ? !ctx.sidebarOpen : on;
+  if (ctx.sidebarOpen && !ctx.sidebar) { ctx.sidebar = uiView(ctx, 'sidebar'); ctx.win.contentView.addChildView(ctx.sidebar); }
+  if (ctx.sidebar) ctx.sidebar.setVisible(ctx.sidebarOpen);
+  layout(ctx); pushState(ctx);
+}
+function toggleVideos(ctx, on) {
+  ctx.videosOpen = on === undefined ? !ctx.videosOpen : on;
+  if (ctx.videosOpen && !ctx.videos) { ctx.videos = uiView(ctx, 'videos'); ctx.win.contentView.addChildView(ctx.videos); }
+  if (ctx.videos) ctx.videos.setVisible(ctx.videosOpen);
+  layout(ctx); pushState(ctx);
+}
+
+function offerMagnet(ctx, uri) {
+  dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Download', 'Cancel'], defaultId: 0, cancelId: 1, message: 'Download this torrent?', detail: uri.slice(0, 160) }).then((r) => {
+    if (r.response === 0) addMagnet(ctx, uri);
+  });
+}
+async function addMagnet(ctx, uri) {
+  try { await aria.addMagnet(uri); openInternal(ctx, 'comet://torrents'); } catch (e) { dialog.showErrorBox('Could not start the torrent', e.message); }
+}
+function openInternal(ctx, url) {
+  const ex = ctx.tabs.find((t) => t.url === url);
+  if (ex) activateTab(ctx, ex); else newTab(ctx, url, true);
+}
+
+function contextMenu(ctx, tab, p) {
+  const w = tab.view.webContents; const tpl = [];
+  if (p.linkURL) {
+    tpl.push({ label: 'Open link in new tab', click: () => newTab(ctx, p.linkURL, false) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) },
+      { label: 'Download link', click: () => w.downloadURL(p.linkURL) }, { type: 'separator' });
+  }
+  if (p.mediaType === 'image' && p.srcURL) tpl.push({ label: 'Open image in new tab', click: () => newTab(ctx, p.srcURL, false) }, { label: 'Save image', click: () => w.downloadURL(p.srcURL) }, { type: 'separator' });
+  if (p.mediaType === 'video' && p.srcURL && /^https?:/.test(p.srcURL)) tpl.push({ label: 'Download video', click: () => w.downloadURL(p.srcURL) }, { type: 'separator' });
+  if (p.selectionText) tpl.push({ role: 'copy' }, { label: `Search for “${p.selectionText.slice(0, 24)}”`, click: () => newTab(ctx, p.selectionText, false) }, { type: 'separator' });
+  if (p.isEditable) tpl.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' });
+  tpl.push({ label: 'Back', enabled: w.navigationHistory.canGoBack(), click: () => w.navigationHistory.goBack() },
+    { label: 'Forward', enabled: w.navigationHistory.canGoForward(), click: () => w.navigationHistory.goForward() },
+    { label: 'Reload', click: () => w.reload() }, { type: 'separator' },
+    { label: 'Inspect', click: () => w.inspectElement(p.x, p.y) });
+  Menu.buildFromTemplate(tpl).popup({ window: ctx.win });
+}
+
+function createWindow(kind, profileId) {
+  const id = Math.random().toString(36).slice(2, 8);
+  const ctx = { id, kind, profileId: kind === 'normal' ? (profileId || profiles.last().id) : null, tabs: [], active: null, infobar: null, sidebarOpen: false, videosOpen: false, torReady: kind !== 'tor' };
+  if (kind === 'normal') { ctx.ses = session.fromPartition(profiles.partition(ctx.profileId)); profiles.setLast(ctx.profileId); }
+  else ctx.ses = session.fromPartition((kind === 'tor' ? 'tor-' : 'private-') + id);
+  if (kind === 'tor') ctx.ses.setProxy({ proxyRules: 'socks5://127.0.0.1:1' }).catch(() => {}); // nothing leaks until Tor is ready
+  setupSession(ctx.ses, ctx);
+
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  const opts = {
+    width: Math.min(1280, width), height: Math.min(820, height), minWidth: 640, minHeight: 420, show: false, backgroundColor: '#070A11',
+    title: 'Comet', icon: path.join(__dirname, '..', '..', 'build', 'icon.png'), autoHideMenuBar: true,
+  };
+  if (process.platform === 'win32') Object.assign(opts, { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0c1220', symbolColor: '#cfe9ff', height: TAB_H } });
+  ctx.win = new BrowserWindow(opts);
+  ctx.win.setMenuBarVisibility(false);
+  ctxs.set(ctx.win.id, ctx);
+  ctx.topbar = uiView(ctx, 'topbar');
+  ctx.win.contentView.addChildView(ctx.topbar);
+  ctx.win.on('resize', () => layout(ctx));
+  ctx.win.on('closed', () => {
+    ctxs.delete(ctx.win.id);
+    for (const t of ctx.tabs) { try { t.view.webContents.close(); } catch (_) { /* gone */ } }
+    for (const v of [ctx.topbar, ctx.sidebar, ctx.videos]) if (v) { owners.delete(v.webContents.id); try { v.webContents.close(); } catch (_) { /* gone */ } }
+    if (kind !== 'normal') ctx.ses.clearStorageData().catch(() => {});
+    if (kind === 'tor' && ![...ctxs.values()].some((c) => c.kind === 'tor')) tor.stop();
+  });
+  ctx.topbar.webContents.once('did-finish-load', () => {
+    layout(ctx);
+    if (kind === 'tor') startTorFor(ctx);
+    newTab(ctx, 'comet://newtab');
+    ctx.win.show();
+  });
+  return ctx;
+}
+
+function startTorFor(ctx) {
+  ctx.torReady = false;
+  tor.start().then((port) => {
+    ctx.ses.setProxy({ proxyRules: `socks5://127.0.0.1:${port}` }).then(() => {
+      ctx.torReady = true;
+      for (const t of ctx.tabs) if (t.pendingUrl) { t.view.webContents.loadURL(t.pendingUrl); t.pendingUrl = null; }
+    });
+  }).catch(() => { /* the wait page shows the error */ });
+}
+
+const ctxFor = (e) => { const o = owners.get(e.sender.id); return o ? o : null; };
+function broadcast(ev, data) {
+  for (const [id, o] of owners) {
+    const wc = webContents.fromId(id);
+    if (!wc || wc.isDestroyed()) continue;
+    if (o.role === 'tab' && !/^comet:/.test(wc.getURL())) continue;
+    wc.send('e:' + ev, data);
+  }
+}
+
+// ---------- IPC ----------
+function handle(name, fn) {
+  ipcMain.handle('c:' + name, async (e, ...args) => {
+    const o = ctxFor(e);
+    const url = e.senderFrame ? e.senderFrame.url : '';
+    if (!o || !/^comet:\/\//.test(url)) throw new Error('Not allowed');
+    return fn(o.ctx, e, ...args);
+  });
+}
+
+function registerIpc() {
+  handle('app:info', (ctx) => ({
+    version: VERSION, platform: process.platform, kind: ctx.kind, profile: profileInfo(ctx), profiles: profiles.list(),
+    torAvailable: tor.available(), engineAvailable: aria.available(), name: os.userInfo().username,
+    adblockCount: hooks.set.size, blocked: hooks.blockedCount,
+  }));
+  handle('settings:get', () => ({ ...settings.data, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
+  handle('settings:set', (ctx, e, patch) => {
+    const ok = { engine: (v) => ENGINES[v], adblock: (v) => typeof v === 'boolean', connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
+      simultaneous: (v) => Number.isInteger(v) && v >= 1 && v <= 10 };
+    for (const [k, v] of Object.entries(patch || {})) if (ok[k] && ok[k](v)) settings.data[k] = v;
+    settings.save(); aria.applySettings(); return settings.data;
+  });
+  handle('settings:folder', async (ctx) => {
+    const r = await dialog.showOpenDialog(ctx.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.get('folder') });
+    if (!r.canceled && r.filePaths[0]) { settings.set('folder', r.filePaths[0]); }
+    return settings.get('folder');
+  });
+  // tabs + navigation
+  handle('tab:new', (ctx, e, url) => { newTab(ctx, url || 'comet://newtab'); });
+  handle('tab:close', (ctx, e, id) => closeTab(ctx, id));
+  handle('tab:activate', (ctx, e, id) => { const t = ctx.tabs.find((x) => x.id === id); if (t) activateTab(ctx, t); });
+  handle('ui:ready', (ctx) => pushState(ctx));
+  handle('nav:go', (ctx, e, text) => {
+    const r = resolveInput(text, settings.get('engine'));
+    if (r.type === 'magnet') return addMagnet(ctx, r.url);
+    if (ctx.active) { ctx.active.view.webContents.loadURL(r.url).catch(() => {}); ctx.active.view.webContents.focus(); }
+  });
+  handle('nav:back', (ctx) => ctx.active && ctx.active.view.webContents.navigationHistory.goBack());
+  handle('nav:forward', (ctx) => ctx.active && ctx.active.view.webContents.navigationHistory.goForward());
+  handle('nav:reload', (ctx) => ctx.active && ctx.active.view.webContents.reload());
+  handle('nav:stop', (ctx) => ctx.active && ctx.active.view.webContents.stop());
+  handle('nav:home', (ctx, e, url) => { if (ctx.active) ctx.active.view.webContents.loadURL(url).catch(() => {}); });
+  handle('nav:copy', (ctx) => { if (ctx.active && /^https?:/.test(ctx.active.url)) clipboard.writeText(ctx.active.url); });
+  // bookmarks / history / shortcuts
+  handle('bm:toggle', (ctx) => {
+    const lib = libOf(ctx); const a = ctx.active; if (!lib || !a || !/^https?:/.test(a.url)) return;
+    let b = lib.get('bookmarks');
+    if (b.some((x) => x.url === a.url)) b = b.filter((x) => x.url !== a.url); else b.unshift({ url: a.url, title: a.title || a.url, t: Date.now() });
+    lib.set('bookmarks', b); pushState(ctx); broadcast('bookmarks', b);
+  });
+  handle('bm:list', (ctx) => (libOf(ctx) ? libOf(ctx).get('bookmarks') : []));
+  handle('bm:remove', (ctx, e, url) => { const lib = libOf(ctx); if (!lib) return; lib.set('bookmarks', lib.get('bookmarks').filter((x) => x.url !== url)); pushState(ctx); broadcast('bookmarks', lib.get('bookmarks')); });
+  handle('sidebar:toggle', (ctx) => toggleSidebar(ctx));
+  handle('sidebar:open', (ctx, e, url) => { if (ctx.active && /^https?:/.test(url)) ctx.active.view.webContents.loadURL(url); });
+  handle('sidebar:more', (ctx) => openInternal(ctx, 'comet://bookmarks'));
+  handle('hist:list', (ctx, e, q) => {
+    const lib = libOf(ctx); if (!lib) return [];
+    const s = String(q || '').toLowerCase();
+    return lib.get('history').filter((h) => !s || h.title.toLowerCase().includes(s) || h.url.toLowerCase().includes(s)).slice(0, 300);
+  });
+  handle('hist:clear', (ctx) => { const lib = libOf(ctx); if (lib) lib.set('history', []); });
+  handle('hist:remove', (ctx, e, url) => { const lib = libOf(ctx); if (lib) lib.set('history', lib.get('history').filter((h) => h.url !== url)); });
+  handle('short:list', (ctx) => (libOf(ctx) ? libOf(ctx).get('shortcuts') : require('./profiles').DEFAULT_SHORTCUTS.slice(0, 8)));
+  handle('short:add', (ctx, e, title, url) => {
+    const lib = libOf(ctx); const r = resolveInput(url, 'duckduckgo');
+    if (!lib || !/^https?:/.test(r.url)) return;
+    const s = lib.get('shortcuts'); if (!s.some((x) => x.url === r.url)) s.push({ title: String(title || r.url).slice(0, 30), url: r.url });
+    lib.set('shortcuts', s);
+  });
+  handle('short:remove', (ctx, e, url) => { const lib = libOf(ctx); if (lib) lib.set('shortcuts', lib.get('shortcuts').filter((x) => x.url !== url)); });
+  // passwords
+  handle('pw:status', (ctx) => { const v = vaultOf(ctx); return v ? v.status() : { disabled: true }; });
+  handle('pw:list', (ctx) => { const v = vaultOf(ctx); return v && v.ready() ? v.list() : []; });
+  handle('pw:reveal', (ctx, e, id) => { const v = vaultOf(ctx); return v ? v.reveal(id) : null; });
+  handle('pw:remove', (ctx, e, id) => { const v = vaultOf(ctx); if (v) v.remove(id); });
+  handle('pw:setupMaster', (ctx, e, pw) => { vaultOf(ctx).setupMaster(pw); return vaultOf(ctx).status(); });
+  handle('pw:unlock', (ctx, e, pw) => ({ ok: vaultOf(ctx).unlock(pw) }));
+  handle('pw:lock', (ctx) => { vaultOf(ctx).lock(); });
+  handle('pw:add', (ctx, e, origin, user, pass) => { const o = originOf(origin); if (!o) throw new Error('Enter a web address like https://example.com'); vaultOf(ctx).save({ origin: o, user, pass }); });
+  handle('infobar:save', (ctx) => {
+    const b = ctx.infobar; ctx.infobar = null; layout(ctx); pushState(ctx);
+    const v = vaultOf(ctx); if (b && v) { try { v.save(b.cred); } catch (err) { dialog.showErrorBox('Could not save', err.message); } }
+  });
+  handle('infobar:never', (ctx) => { const b = ctx.infobar; ctx.infobar = null; layout(ctx); pushState(ctx); const v = vaultOf(ctx); if (b && v) v.neverFor(b.origin); });
+  handle('infobar:dismiss', (ctx) => { ctx.infobar = null; layout(ctx); pushState(ctx); });
+  handle('infobar:unlock', async (ctx, e, pw) => {
+    const v = vaultOf(ctx);
+    if (v.status().needsSetup) v.setupMaster(pw); else if (!v.unlock(pw)) return { ok: false };
+    const b = ctx.infobar; if (b) v.save(b.cred);
+    ctx.infobar = null; layout(ctx); pushState(ctx); return { ok: true };
+  });
+  // downloads / torrents
+  handle('dl:list', () => aria.list());
+  handle('dl:add', async (ctx, e, text) => {
+    const t = String(text || '').trim();
+    if (/^magnet:\?/i.test(t)) return aria.addMagnet(t);
+    const r = resolveInput(t, 'duckduckgo');
+    const cookies = await ctx.ses.cookies.get({ url: r.url }).catch(() => []);
+    return aria.addUrl({ url: r.url, cookies, userAgent: ctx.ses.getUserAgent() });
+  });
+  handle('dl:torrentFile', async (ctx) => {
+    const r = await dialog.showOpenDialog(ctx.win, { filters: [{ name: 'Torrent', extensions: ['torrent'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const st = fs.statSync(r.filePaths[0]); if (st.size > 8 * 1024 * 1024) throw new Error('That torrent file is too large.');
+    return aria.addTorrentFile(fs.readFileSync(r.filePaths[0]));
+  });
+  handle('dl:pause', (c, e, g) => aria.pause(g)); handle('dl:resume', (c, e, g) => aria.resume(g));
+  handle('dl:pauseAll', () => aria.pauseAll()); handle('dl:resumeAll', () => aria.resumeAll());
+  handle('dl:remove', (c, e, g, del) => aria.remove(g, !!del)); handle('dl:clear', () => aria.clearFinished());
+  handle('dl:open', (c, e, g) => { const it = aria.items.get(g); if (it && it.path && it.status === 'complete') shell.openPath(it.path); });
+  handle('dl:show', (c, e, g) => { const it = aria.items.get(g); if (it && it.path) shell.showItemInFolder(it.path); });
+  // videos
+  handle('vid:toggle', (ctx) => toggleVideos(ctx));
+  handle('vid:list', (ctx) => (ctx.active ? ctx.active.videos : []));
+  handle('vid:download', async (ctx, e, url) => {
+    if (!ctx.active || !ctx.active.videos.some((v) => v.url === url)) return;
+    const cookies = await ctx.ses.cookies.get({ url }).catch(() => []);
+    if (ctx.kind === 'tor' || !aria.available()) return ctx.active.view.webContents.downloadURL(url);
+    return aria.addUrl({ url, referer: ctx.active.url, cookies, userAgent: ctx.ses.getUserAgent() });
+  });
+  handle('tor:state', () => ({ ...tor.state, available: tor.available() }));
+  // menus
+  handle('menu:more', (ctx, e, x, y) => {
+    const tpl = [
+      { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: () => newTab(ctx) },
+      { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => createWindow('normal', ctx.profileId) },
+      { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+N', click: () => createWindow('private') },
+      { label: 'New Tor window', click: () => createWindow('tor') }, { type: 'separator' },
+      { label: 'Bookmarks', enabled: ctx.kind === 'normal', click: () => toggleSidebar(ctx) },
+      { label: 'History', enabled: ctx.kind === 'normal', click: () => openInternal(ctx, 'comet://history') },
+      { label: 'Downloads', click: () => openInternal(ctx, 'comet://downloads') },
+      { label: 'Torrents', click: () => openInternal(ctx, 'comet://torrents') },
+      { label: 'Passwords', enabled: ctx.kind === 'normal', click: () => openInternal(ctx, 'comet://passwords') }, { type: 'separator' },
+      { label: 'Zoom in', click: () => zoom(ctx, 0.5) }, { label: 'Zoom out', click: () => zoom(ctx, -0.5) }, { label: 'Actual size', click: () => zoom(ctx, 0) },
+      { label: 'Developer tools', click: () => ctx.active && ctx.active.view.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' },
+      { label: 'Settings', click: () => openInternal(ctx, 'comet://settings') }, { label: 'About Comet', click: () => openInternal(ctx, 'comet://about') },
+      { label: 'Quit', click: () => app.quit() },
+    ];
+    Menu.buildFromTemplate(tpl).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
+  });
+  handle('menu:profiles', (ctx, e, x, y) => {
+    const tpl = [];
+    if (ctx.kind === 'normal') {
+      tpl.push({ label: 'Profiles', enabled: false });
+      for (const p of profiles.list()) tpl.push({ label: p.name, type: 'radio', checked: p.id === ctx.profileId, click: () => { if (p.id !== ctx.profileId) createWindow('normal', p.id); } });
+      tpl.push({ type: 'separator' }, { label: 'Add profile…', click: () => openInternal(ctx, 'comet://settings#profiles') }, { label: 'Manage profiles', click: () => openInternal(ctx, 'comet://settings#profiles') });
+    } else tpl.push({ label: ctx.kind === 'tor' ? 'Tor window: nothing is saved' : 'Private window: nothing is saved', enabled: false });
+    Menu.buildFromTemplate(tpl).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
+  });
+  handle('profile:create', (ctx, e, name) => { const p = profiles.create(name); return p; });
+  handle('profile:rename', (ctx, e, id, name) => profiles.rename(id, name));
+  handle('profile:remove', async (ctx, e, id) => {
+    if ([...ctxs.values()].some((c) => c.profileId === id)) throw new Error('Close that profile’s windows first.');
+    const r = await dialog.showMessageBox(ctx.win, { type: 'warning', buttons: ['Delete profile', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Delete this profile?', detail: 'Its bookmarks, history and saved passwords will be removed.' });
+    if (r.response !== 0) return false;
+    await session.fromPartition(profiles.partition(id)).clearStorageData().catch(() => {});
+    profiles.remove(id); return true;
+  });
+  handle('profile:open', (ctx, e, id) => { if (profiles.get(id)) createWindow('normal', id); });
+  handle('win:new', (ctx, e, kind) => { if (['normal', 'private', 'tor'].includes(kind)) createWindow(kind, ctx.profileId); });
+  handle('app:openExternal', (ctx, e, url) => { if (/^https:\/\/(github\.com|wa\.me)\//.test(url)) shell.openExternal(url); });
+  handle('err:retry', (ctx, e, url) => { if (ctx.active && /^https?:/.test(url)) ctx.active.view.webContents.loadURL(url); });
+
+  // password forms on web pages
+  ipcMain.on('pw:submit', (e, cred) => {
+    const o = ctxFor(e); if (!o || o.role !== 'tab' || !e.senderFrame || e.senderFrame.parent) return;
+    const ctx = o.ctx; const v = vaultOf(ctx); if (!v || !cred || typeof cred.pass !== 'string' || !cred.pass) return;
+    const origin = originOf(e.senderFrame.url); if (!origin || v.isNever(origin)) return;
+    const user = String(cred.user || '').slice(0, 200); const pass = cred.pass.slice(0, 500);
+    const st = v.status();
+    if (!st.needsSetup && !st.locked && v.has(origin, user, pass)) return;
+    ctx.infobar = { origin, host: new URL(origin).host, user, cred: { origin, user, pass }, needsSetup: st.needsSetup, locked: st.locked };
+    layout(ctx); pushState(ctx);
+  });
+  ipcMain.handle('pw:fill', (e) => {
+    const o = ctxFor(e); if (!o || o.role !== 'tab' || !e.senderFrame || e.senderFrame.parent) return null;
+    const v = vaultOf(o.ctx); if (!v || !v.ready()) return null;
+    const origin = originOf(e.senderFrame.url); if (!origin || !/^https:/.test(origin)) return null;
+    if (originOf(o.tab.view.webContents.getURL()) !== origin) return null;
+    const m = v.forOrigin(origin); if (!m.length) return null;
+    const pick = m[m.length - 1];
+    return { user: pick.user, pass: v.reveal(pick.id) };
+  });
+}
+
+function zoom(ctx, d) {
+  if (!ctx.active) return; const w = ctx.active.view.webContents;
+  w.setZoomLevel(d === 0 ? 0 : Math.max(-3, Math.min(5, w.getZoomLevel() + d)));
+}
+
+function buildMenu() {
+  const cur = () => { const w = BrowserWindow.getFocusedWindow(); return w ? ctxs.get(w.id) : null; };
+  const on = (fn) => () => { const c = cur(); if (c) fn(c); };
+  const tpl = [
+    { label: 'Comet', submenu: [
+      { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: on((c) => newTab(c)) },
+      { label: 'New window', accelerator: 'CmdOrCtrl+N', click: on((c) => createWindow('normal', c.profileId)) },
+      { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+N', click: on(() => createWindow('private')) },
+      { label: 'Close tab', accelerator: 'CmdOrCtrl+W', click: on((c) => c.active && closeTab(c, c.active.id)) },
+      { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: on((c) => c.topbar.webContents.send('e:focusUrl')) },
+      { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: on((c) => c.active && c.active.view.webContents.reload()) },
+      { label: 'Reload', accelerator: 'F5', visible: false, click: on((c) => c.active && c.active.view.webContents.reload()) },
+      { label: 'Back', accelerator: 'Alt+Left', click: on((c) => c.active && c.active.view.webContents.navigationHistory.goBack()) },
+      { label: 'Forward', accelerator: 'Alt+Right', click: on((c) => c.active && c.active.view.webContents.navigationHistory.goForward()) },
+      { label: 'Next tab', accelerator: 'Ctrl+Tab', click: on((c) => { const i = c.tabs.indexOf(c.active); activateTab(c, c.tabs[(i + 1) % c.tabs.length]); }) },
+      { label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', click: on((c) => { const i = c.tabs.indexOf(c.active); activateTab(c, c.tabs[(i - 1 + c.tabs.length) % c.tabs.length]); }) },
+      { label: 'Bookmarks', accelerator: 'CmdOrCtrl+Shift+O', click: on((c) => toggleSidebar(c)) },
+      { label: 'Add bookmark', accelerator: 'CmdOrCtrl+D', click: on((c) => toggleBookmarkQuick(c)) },
+      { label: 'History', accelerator: 'CmdOrCtrl+H', click: on((c) => c.kind === 'normal' && openInternal(c, 'comet://history')) },
+      { label: 'Downloads', accelerator: 'CmdOrCtrl+J', click: on((c) => openInternal(c, 'comet://downloads')) },
+      { label: 'Full screen', accelerator: 'F11', click: on((c) => c.win.setFullScreen(!c.win.isFullScreen())) },
+      { label: 'Developer tools', accelerator: 'F12', click: on((c) => c.active && c.active.view.webContents.toggleDevTools()) },
+      { label: 'Zoom in', accelerator: 'CmdOrCtrl+=', click: on((c) => zoom(c, 0.5)) },
+      { label: 'Zoom in', accelerator: 'CmdOrCtrl+Plus', visible: false, click: on((c) => zoom(c, 0.5)) },
+      { label: 'Zoom out', accelerator: 'CmdOrCtrl+-', click: on((c) => zoom(c, -0.5)) },
+      { label: 'Actual size', accelerator: 'CmdOrCtrl+0', click: on((c) => zoom(c, 0)) },
+      { role: 'quit' },
+    ] },
+    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+}
+function toggleBookmarkQuick(ctx) {
+  const lib = libOf(ctx); const a = ctx.active; if (!lib || !a || !/^https?:/.test(a.url)) return;
+  let b = lib.get('bookmarks');
+  if (b.some((x) => x.url === a.url)) b = b.filter((x) => x.url !== a.url); else b.unshift({ url: a.url, title: a.title || a.url, t: Date.now() });
+  lib.set('bookmarks', b); pushState(ctx); broadcast('bookmarks', b);
+}
+
+function showSplash() {
+  const s = new BrowserWindow({ width: 440, height: 300, frame: false, resizable: false, show: false, backgroundColor: '#070A11', alwaysOnTop: true, skipTaskbar: true,
+    webPreferences: { sandbox: true, contextIsolation: true } });
+  s.loadURL('comet://ui/splash'); s.once('ready-to-show', () => s.show());
+  return s;
+}
+
+// ---------- start ----------
+if (SMOKE) app.disableHardwareAcceleration();
+app.whenReady().then(async () => {
+  const root = app.getPath('userData');
+  settings = new JsonStore(path.join(root, 'settings.json'), {
+    engine: 'duckduckgo', adblock: true, connections: 16, simultaneous: 5, uploadLimit: '0',
+    folder: path.join(app.getPath('downloads'), 'Comet Downloads'),
+  });
+  fs.mkdirSync(settings.get('folder'), { recursive: true });
+  profiles = new Profiles(root, safeStorage);
+  hooks = new Hooks({
+    file: path.join(root, 'adhosts.txt'), getSettings,
+    onVideo: (wcId, v) => {
+      const o = owners.get(wcId); if (!o || o.role !== 'tab') return;
+      const t = o.tab; if (t.videos.some((x) => x.url === v.url) || t.videos.length >= 30) return;
+      t.videos.push(v); if (o.ctx.active === t) pushState(o.ctx);
+    },
+  });
+  aria = new Aria({ binDir: resBin(), dataDir: path.join(root, 'engine'), trackersFile: trackersFile(), getSettings });
+  aria.on('update', (list) => broadcast('downloads', list));
+  tor = new Tor({ binDir: resBin(), dataDir: path.join(root, 'tor-data') });
+  tor.on('state', (s) => broadcast('tor', { ...s, available: true }));
+  serveComet(session.defaultSession);
+  buildMenu(); registerIpc();
+  hooks.load((u) => net.fetch(u)).catch(() => {});
+  if (aria.available()) aria.start().catch((e) => console.error('engine', e.message));
+
+  const splash = SMOKE ? null : showSplash();
+  const started = Date.now();
+  const open = () => { createWindow('normal'); if (splash) setTimeout(() => splash.destroy(), 400); };
+  if (SMOKE) return smoke();
+  setTimeout(open, Math.max(0, 1600 - (Date.now() - started)));
+  app.on('second-instance', () => { const w = BrowserWindow.getAllWindows().find((x) => ctxs.has(x.id)); if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+  app.on('activate', () => { if (!ctxs.size) createWindow('normal'); });
+});
+
+async function smoke() {
+  const fail = (m) => { console.log('SMOKE_FAIL ' + m); app.exit(1); };
+  setTimeout(() => fail('timeout'), 45000);
+  try {
+    const c = createWindow('normal');
+    await new Promise((r) => setTimeout(r, 5000));
+    if (!c.active) return fail('no tab');
+    const info = await c.active.view.webContents.executeJavaScript('window.comet && window.comet.invoke("app:info")');
+    if (!info || info.version !== VERSION) return fail('app:info ' + JSON.stringify(info));
+    const title = await c.active.view.webContents.executeJavaScript('document.title');
+    const shots = await c.active.view.webContents.executeJavaScript('document.querySelectorAll(".tile").length');
+    const bad = await c.active.view.webContents.executeJavaScript('window.comet.invoke("pw:status")');
+    const p = createWindow('private'); await new Promise((r) => setTimeout(r, 2500));
+    console.log('SMOKE_INFO ' + JSON.stringify({ title, tiles: shots, vault: bad, engine: aria.available(), tor: tor.available(), privateTabs: p.tabs.length }));
+    if (shots < 4) return fail('shortcuts missing');
+    if (aria.available()) {
+      await aria.start();
+      const v = await aria.rpc('aria2.getVersion');
+      console.log('SMOKE_ARIA ' + v.version);
+    }
+    console.log('SMOKE_OK');
+    profiles.flushAll(); settings.flush();
+    await aria.stop(); app.exit(0);
+  } catch (e) { fail(e.message); }
+}
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => { try { profiles.flushAll(); settings.flush(); } catch (_) { /* ignore */ } try { tor.stop(); } catch (_) { /* ignore */ } if (aria) aria.stop().catch(() => {}); });

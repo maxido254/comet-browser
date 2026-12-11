@@ -8,3 +8,13 @@ captures/
 .cxx/
 *.keystore
 *.jks
+
+# desktop
+!desktop/build/
+!desktop/build/icon.png
+desktop/node_modules/
+desktop/dist/
+desktop/out/
+desktop/resources/bin/*
+!desktop/resources/bin/.keep
+desktop/resources/trackers.txt

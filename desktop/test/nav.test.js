@@ -1,0 +1,13 @@
+'use strict';
+const assert = require('assert');
+const { resolveInput, originOf } = require('../src/main/nav');
+assert.strictEqual(resolveInput('github.com').url, 'https://github.com');
+assert.strictEqual(resolveInput('localhost:3000/x').url, 'http://localhost:3000/x');
+assert.strictEqual(resolveInput('how to cook rice', 'google').url, 'https://www.google.com/search?q=how%20to%20cook%20rice');
+assert.strictEqual(resolveInput('cats').url, 'https://duckduckgo.com/?q=cats');
+assert.strictEqual(resolveInput('magnet:?xt=urn:btih:abc').type, 'magnet');
+assert.strictEqual(resolveInput('javascript:alert(1)').url.startsWith('https://duckduckgo.com'), true);
+assert.strictEqual(resolveInput('').url, 'comet://newtab');
+assert.strictEqual(originOf('https://a.com/x?y=1'), 'https://a.com');
+assert.strictEqual(originOf('comet://newtab'), '');
+console.log('nav: all passed');

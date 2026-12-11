@@ -1,0 +1,10 @@
+'use strict';
+const assert = require('assert');
+const { parseHosts, isBlocked } = require('../src/main/hooks');
+const s = parseHosts('# c\n127.0.0.1 localhost\n0.0.0.0 ads.example.com\n0.0.0.0 tracker.io # x\n');
+assert.strictEqual(s.size, 2);
+assert.ok(isBlocked(s, 'ads.example.com'));
+assert.ok(isBlocked(s, 'sub.tracker.io'));
+assert.ok(!isBlocked(s, 'example.com'));
+assert.ok(!isBlocked(s, 'localhost'));
+console.log('hooks: all passed');

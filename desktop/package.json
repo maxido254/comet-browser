@@ -1,0 +1,30 @@
+{
+  "name": "comet-browser",
+  "productName": "Comet",
+  "version": "1.0.0",
+  "description": "Comet: a fast, private browser with a built-in download and torrent manager.",
+  "main": "src/main/main.js",
+  "author": { "name": "Maxido Studios and Inc", "email": "maxkyle921@gmail.com" },
+  "homepage": "https://github.com/maxido254/Maxx-download-manager-",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/filetypes.test.js",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.maxido.comet",
+    "productName": "Comet",
+    "copyright": "Maxido Studios and Inc 2026",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "package.json"],
+    "extraResources": [{ "from": "resources/bin", "to": "bin" }, { "from": "resources/trackers.txt", "to": "trackers.txt" }],
+    "win": { "target": ["nsis", "portable"], "icon": "build/icon.png" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false },
+    "linux": { "target": ["AppImage", "deb"], "category": "Network", "icon": "build/icon.png", "maintainer": "Maxido Studios and Inc <maxkyle921@gmail.com>" }
+  }
+}

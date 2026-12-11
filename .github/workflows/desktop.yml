@@ -1,0 +1,66 @@
+name: Build Comet for PC
+
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: win
+          - os: ubuntu-latest
+            name: linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Fetch download engine, Tor and tracker list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/fetch-bins.sh ${{ matrix.name }}
+      - name: Install
+        run: npm install --no-audit --no-fund
+      - name: Unit tests
+        run: |
+          for t in test/*.test.js; do node "$t" || exit 1; done
+      - name: Smoke test (starts the real app)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 >/dev/null || true
+          xvfb-run -a npx electron . --no-sandbox --smoke --user-data-dir="$RUNNER_TEMP/smoke" 2>&1 | tee smoke.log
+          grep -q SMOKE_OK smoke.log
+      - name: Package
+        run: npx electron-builder --${{ matrix.name == 'win' && 'win' || 'linux' }} --publish never
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp dist/*.exe dist/*.AppImage dist/*.deb out/ 2>/dev/null || true
+          ls -la out
+          for f in out/*; do b=$(basename "$f"); mv "$f" "out/Comet-PC-${{ github.run_number }}-${b// /-}"; done
+          ls -la out
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-${{ github.run_number }}
+          name: Comet for PC ${{ github.run_number }}
+          files: desktop/out/*
