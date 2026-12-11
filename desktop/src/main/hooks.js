@@ -42,7 +42,8 @@ function isThirdParty(topUrl, reqUrl) {
 const MEDIA_SKIP = /mpegurl|mp2t|dash\+xml/i;
 
 class Hooks {
-  constructor({ file, getSettings, onVideo, onBlock, topUrl, onUpgrade, onHls }) {
+  constructor({ file, getSettings, onVideo, onBlock, topUrl, onUpgrade, onHls, adblock }) {
+    this.adblock = adblock || null;
     this.onHls = onHls || (() => {});
     this.file = file; this.getSettings = getSettings; this.onVideo = onVideo; this.onBlock = onBlock || (() => {}); this.topUrl = topUrl || (() => ''); this.onUpgrade = onUpgrade || (() => {});
     this.set = new Set(); this.blockedCount = 0;
@@ -67,9 +68,16 @@ class Hooks {
         if (d.resourceType === 'mainFrame') {
           if (st.stripTracking) { const c = cleanUrl(d.url); if (c) return cb({ redirectURL: c }); }
           if (st.httpsFirst) { const up = upgradeUrl(d.url); if (up) { this.onUpgrade(d.webContentsId, up, d.url); return cb({ redirectURL: up }); } }
-        } else if (st.adblock && this.set.size) {
-          const u = new URL(d.url);
-          if ((u.protocol === 'http:' || u.protocol === 'https:') && isBlocked(this.set, u.hostname)) { this.onBlock(d.webContentsId); this.blockedCount++; return cb({ cancel: true }); }
+        } else if (st.adblock) {
+          if (this.adblock && this.adblock.ready) {
+            if (/^https?:/i.test(d.url)) {
+              const r = this.adblock.match(d.url, this.topUrl(d.webContentsId) || d.referrer, d.resourceType);
+              if (r) { if (r.redirect) return cb({ redirectURL: r.redirect }); this.onBlock(d.webContentsId); this.blockedCount++; return cb({ cancel: true }); }
+            }
+          } else if (this.set.size) {
+            const u = new URL(d.url);
+            if ((u.protocol === 'http:' || u.protocol === 'https:') && isBlocked(this.set, u.hostname)) { this.onBlock(d.webContentsId); this.blockedCount++; return cb({ cancel: true }); }
+          }
         }
       } catch (_) { /* ignore bad urls */ }
       cb({});
@@ -106,4 +114,4 @@ class Hooks {
     });
   }
 }
-module.exports = { Hooks, parseHosts, isBlocked, cleanUrl, upgradeUrl, isThirdParty };
+module.exports = { siteOf, Hooks, parseHosts, isBlocked, cleanUrl, upgradeUrl, isThirdParty };

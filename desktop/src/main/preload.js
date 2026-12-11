@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 if (location.protocol === 'comet:') {
   // Comet's own pages get a small API. Every call is checked again in the main process.
@@ -9,7 +9,14 @@ if (location.protocol === 'comet:') {
     on: (ev, cb) => { const h = (_e, d) => cb(d); ipcRenderer.on('e:' + ev, h); return () => ipcRenderer.removeListener('e:' + ev, h); },
   });
 } else if (location.protocol === 'https:' || location.protocol === 'http:') {
-  // Regular web pages: only password-form detection lives here. Nothing is exposed to the page itself.
+  // Regular web pages: password-form detection and ad-blocker page cleanup live here. Nothing is exposed to the page itself.
+  try {
+    const inj = ipcRenderer.sendSync('adblock:inject');
+    if (inj) {
+      if (inj.styles) webFrame.insertCSS(inj.styles);
+      for (const sc of inj.scripts || []) { try { webFrame.executeJavaScript(sc); } catch (_) { /* skip a bad rule */ } }
+    }
+  } catch (_) { /* blocker not ready */ }
   let sent = '';
   const visible = (el) => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
   const pwFields = (root) => [...root.querySelectorAll('input[type=password]')].filter((e) => visible(e) && e.value);

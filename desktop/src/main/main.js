@@ -23,13 +23,14 @@ const { Profiles } = require('./profiles');
 const { Aria } = require('./aria');
 const { Tor } = require('./tor');
 const { Hls } = require('./hls');
-const { Hooks } = require('./hooks');
+const { Adblock } = require('./adblock');
+const { Hooks, siteOf } = require('./hooks');
 const { resolveInput, originOf, displayUrl, ENGINES } = require('./nav');
 const ft = require('./filetypes');
 
 const ACCENTS = { space: '#8FD6FF', amber: '#FFC98A', violet: '#B79CFF', mint: '#7EE0B0', rose: '#FF9AA8' };
 const TAB_H = 40; const TOOL_H = 46; const INFO_H = 44; const SIDE_W = 260; const VID_H = 150;
-let profiles; let settings; let aria; let tor; let hooks; let hls;
+let profiles; let settings; let aria; let tor; let hooks; let hls; let adblock;
 const ctxs = new Map(); // window id -> ctx
 const owners = new Map(); // webContents id -> { ctx, role, tab }
 let tabSeq = 1;
@@ -170,6 +171,7 @@ function newTab(ctx, input, activate = true) {
   w.on('did-start-loading', () => { tab.loading = true; upd(); });
   w.on('did-stop-loading', () => { tab.loading = false; tab.url = w.getURL(); if (!tab.title) tab.title = tab.url; upd(); });
   w.on('did-navigate', (_e, url) => { tab.url = url; tab.videos = []; tab.hlsSeen = new Set(); tab.blocked = 0; setTimeout(() => addHistory(ctx, tab), 800); upd(); });
+  w.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) tab.navUrl = e.url; });
   w.on('did-navigate-in-page', (_e, url) => { tab.url = url; upd(); });
   w.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3 || /^comet:/.test(url)) return;
@@ -350,6 +352,13 @@ async function addHls(wcId, url) {
 
 const allItems = () => aria.list().concat(hls.list());
 function registerIpc() {
+  ipcMain.on('adblock:inject', (e) => {
+    e.returnValue = null;
+    try {
+      const o = ctxFor(e); if (!o || o.role !== 'tab' || !settings.get('adblock') || !e.senderFrame) return;
+      e.returnValue = adblock.cosmetics(e.senderFrame.url, siteOf);
+    } catch (_) { /* leave null */ }
+  });
   ipcMain.on('vid:dom', (e, urls) => {
     const o = ctxFor(e); if (!o || o.role !== 'tab' || o.ctx.kind === 'tor' || !Array.isArray(urls)) return;
     const t = o.tab;
@@ -366,7 +375,7 @@ function registerIpc() {
   handle('app:info', (ctx) => ({
     version: VERSION, platform: process.platform, kind: ctx.kind, profile: profileInfo(ctx), profiles: profiles.list(),
     torAvailable: tor.available(), engineAvailable: aria.available(), name: os.userInfo().username,
-    adblockCount: hooks.set.size, blocked: hooks.blockedCount,
+    adblockCount: hooks.set.size, adblockEngine: adblock.ready, adblockState: adblock.state, blocked: hooks.blockedCount,
   }));
   handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
   handle('settings:set', (ctx, e, patch) => {
@@ -628,7 +637,9 @@ app.whenReady().then(async () => {
   });
   fs.mkdirSync(settings.get('folder'), { recursive: true });
   profiles = new Profiles(root, safeStorage);
+  adblock = new Adblock({ file: path.join(root, 'adblock-engine.bin') });
   hooks = new Hooks({
+    adblock,
     file: path.join(root, 'adhosts.txt'), getSettings,
     onVideo: (wcId, v) => {
       const o = owners.get(wcId); if (!o || o.role !== 'tab') return;
@@ -641,7 +652,7 @@ app.whenReady().then(async () => {
       if (!o.ctx.blockTimer) o.ctx.blockTimer = setTimeout(() => { o.ctx.blockTimer = null; pushState(o.ctx); }, 600);
     },
     onHls: (wcId, url) => addHls(wcId, url),
-    topUrl: (wcId) => { const o = owners.get(wcId); return o && o.role === 'tab' ? o.tab.url : ''; },
+    topUrl: (wcId) => { const o = owners.get(wcId); return o && o.role === 'tab' ? (o.tab.navUrl || o.tab.url) : ''; },
     onUpgrade: (wcId, up, orig) => { const o = owners.get(wcId); if (o && o.role === 'tab') o.tab.upgraded = { up, orig }; },
   });
   aria = new Aria({ binDir: resBin(), dataDir: path.join(root, 'engine'), trackersFile: trackersFile(), getSettings });
@@ -653,6 +664,7 @@ app.whenReady().then(async () => {
   serveComet(session.defaultSession);
   buildMenu(); registerIpc();
   hooks.load((u) => net.fetch(u)).catch(() => {});
+  adblock.load((u, o) => net.fetch(u, o)).catch(() => {});
   if (aria.available()) aria.start().catch((e) => console.error('engine', e.message));
 
   const splash = SMOKE ? null : showSplash();
@@ -684,6 +696,9 @@ async function smoke() {
       const v = await aria.rpc('aria2.getVersion');
       console.log('SMOKE_ARIA ' + v.version);
     }
+    for (let i = 0; i < 40 && adblock.state === 'loading'; i++) await new Promise((r) => setTimeout(r, 1000));
+    const bl = adblock.match('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://example.com/', 'script');
+    console.log('SMOKE_ADBLOCK state=' + adblock.state + ' blocked=' + !!bl + (adblock.error ? ' err=' + adblock.error : ''));
     console.log('SMOKE_OK');
     profiles.flushAll(); settings.flush();
     await aria.stop(); app.exit(0);

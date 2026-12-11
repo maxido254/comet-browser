@@ -67,6 +67,7 @@
     ]
   },
   "dependencies": {
-    "ffmpeg-static": "5.2.0"
+    "ffmpeg-static": "5.2.0",
+    "@ghostery/adblocker": "2.18.1"
   }
 }
