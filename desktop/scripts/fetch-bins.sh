@@ -7,7 +7,7 @@ mkdir -p "$BIN"; T="$(mktemp -d)"
 
 echo "== aria2"
 if [ "$OS" = win ]; then REPO=aria2/aria2; PAT='win-64bit'; FALL="https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
-else REPO=q3aql/aria2-static-builds; PAT='linux-gnu-64bit'; FALL="https://github.com/q3aql/aria2-static-builds/releases/download/v1.37.0/aria2-1.37.0-linux-gnu-64bit-build1.tar.bz2"; fi
+else REPO=abcfy2/aria2-static-build; PAT='x86_64-linux-musl_static'; FALL="https://github.com/abcfy2/aria2-static-build/releases/latest/download/aria2-x86_64-linux-musl_static.zip https://github.com/q3aql/aria2-static-builds/releases/download/v1.37.0/aria2-1.37.0-linux-gnu-64bit-build1.tar.bz2"; fi
 CANDS=$(gh api "repos/$REPO/releases/latest" --jq ".assets[].browser_download_url" 2>&1 | grep -E "^https.*$PAT" | head -n2)
 echo "candidates: $CANDS $FALL"
 for URL in $CANDS $FALL; do
