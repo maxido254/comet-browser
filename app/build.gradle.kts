@@ -5,6 +5,15 @@ plugins {
 }
 
 android {
+    signingConfigs {
+        // One fixed key for every build, so a new APK installs over the old one and keeps its data.
+        getByName("debug") {
+            storeFile = rootProject.file("signing/comet.jks")
+            storePassword = "cometcomet"
+            keyAlias = "comet"
+            keyPassword = "cometcomet"
+        }
+    }
     namespace = "com.xdm.app"
     compileSdk = 35
 
