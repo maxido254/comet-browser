@@ -298,6 +298,7 @@ function createWindow(kind, profileId, appDef) {
     if (process.platform === 'win32') {
       try { ctx.win.setAppDetails({ appId: 'com.maxido.comet.app.' + appDef.id, appIconPath: appDef.ico || undefined, appIconIndex: 0, relaunchCommand: `"${launchExe()}" --app=${appDef.id}`, relaunchDisplayName: appDef.name }); } catch (_) { /* optional */ }
     }
+    if (appDef.icon) { try { ctx.win.setIcon(nativeImage.createFromPath(appDef.icon)); } catch (_) { /* optional */ } }
     ctx.topbar = uiView(ctx, 'apptitle');
     ctx.win.contentView.addChildView(ctx.topbar);
     ctx.topbar.webContents.on('did-finish-load', () => pushState(ctx));
@@ -589,6 +590,7 @@ function registerIpc() {
   handle('menu:app', (ctx, e, x, y) => {
     const a = ctx.app; if (!a) return;
     Menu.buildFromTemplate([
+      { label: 'Update app icon', click: () => refreshAppIcon(ctx) },
       { label: 'Reload', accelerator: 'F5', click: () => ctx.active && ctx.active.view.webContents.reload() },
       { label: 'Copy link', click: () => ctx.active && clipboard.writeText(ctx.active.url) },
       { label: 'Open this page in Comet', click: () => { const w = createWindow('normal', profiles.get(a.profileId) ? a.profileId : null); const u = ctx.active ? ctx.active.url : a.url; w.topbar.webContents.once('did-finish-load', () => setTimeout(() => newTab(w, u, true), 300)); } },
@@ -683,37 +685,71 @@ function makeShortcuts(a, pngPath) {
   return made;
 }
 
+const META_JS = `(() => { const q = (s) => document.querySelector(s); const m = q('meta[property="og:site_name"]') || q('meta[name="application-name"]') || q('meta[name="apple-mobile-web-app-title"]');
+  const icons = [...document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"],link[rel="apple-touch-icon-precomposed"]')].map((l) => ({ href: l.href, size: parseInt(((l.sizes && l.sizes[0]) || '0').split('x')[0], 10) || 0, touch: /apple/.test(l.rel) ? 1 : 0 }));
+  const mf = q('link[rel="manifest"]'); return { name: m ? m.content : '', icons, manifest: mf ? mf.href : '' }; })()`;
+
+// The best picture the site offers for itself: its web-app manifest, touch icons, then plain favicons.
+async function siteIcon(ses, meta, start) {
+  const icons = (meta.icons || []).slice();
+  if (meta.manifest && /^https?:/.test(meta.manifest)) {
+    try {
+      const r = await ses.fetch(meta.manifest);
+      const mf = r.ok ? await r.json() : {};
+      for (const i of mf.icons || []) {
+        if (!i.src || /^\s*maskable\s*$/.test(i.purpose || '')) continue;
+        const sz = Math.max(0, ...String(i.sizes || '0').split(/\s+/).map((x) => parseInt(x, 10) || 0));
+        try { icons.push({ href: new URL(i.src, meta.manifest).href, size: sz, touch: 1 }); } catch (_) { /* bad url */ }
+      }
+    } catch (_) { /* no manifest */ }
+  }
+  let best = null;
+  for (const u of webapps.rankIcons(icons, start)) {
+    try {
+      const r = await ses.fetch(u); if (!r.ok) continue;
+      const buf = Buffer.from(await r.arrayBuffer()); if (buf.length < 80 || buf.length > 4e6) continue;
+      const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) continue;
+      if (!best || img.getSize().width > best.getSize().width) best = img;
+      if (img.getSize().width >= 180) break;
+    } catch (_) { /* try the next one */ }
+  }
+  return (best || circleIcon()).resize({ width: 256, height: 256, quality: 'best' });
+}
+
+function saveIconFiles(a, img) {
+  fs.mkdirSync(appsDir(), { recursive: true });
+  a.icon = path.join(appsDir(), a.id + '.png'); fs.writeFileSync(a.icon, img.toPNG());
+}
+
 async function installApp(ctx) {
   const tab = ctx.active;
   if (ctx.kind !== 'normal' || ctx.app || !tab || !/^https?:/.test(tab.url)) { dialog.showMessageBox(ctx.win, { type: 'info', message: 'Open the website first, then choose Install as app.' }); return; }
   const w = tab.view.webContents; let meta = {};
-  try {
-    meta = await w.executeJavaScript(`(() => { const q = (s) => document.querySelector(s); const m = q('meta[property="og:site_name"]') || q('meta[name="application-name"]') || q('meta[name="apple-mobile-web-app-title"]');
-      const icons = [...document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"],link[rel="apple-touch-icon-precomposed"]')].map((l) => ({ href: l.href, size: parseInt(((l.sizes && l.sizes[0]) || '0').split('x')[0], 10) || 0, touch: /apple/.test(l.rel) ? 1 : 0 }));
-      return { name: m ? m.content : '', icons }; })()`);
-  } catch (_) { /* use defaults */ }
+  try { meta = await w.executeJavaScript(META_JS); } catch (_) { /* use defaults */ }
   const start = new URL(tab.url).origin + '/';
   const a = { id: webapps.idFor(start), name: webapps.pickName(meta, start), url: start, profileId: ctx.profileId };
   const ask = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Install', 'Cancel'], defaultId: 0, cancelId: 1, message: `Install ${a.name} as an app?`, detail: 'It gets its own icon on your desktop and in the Start menu, and opens in its own window. It uses the saved passwords and sign-ins of this profile.' });
   if (ask.response !== 0) return;
-  let best = null;
-  for (const u of webapps.rankIcons(meta.icons, start)) {
-    try {
-      const r = await ctx.ses.fetch(u); if (!r.ok) continue;
-      const buf = Buffer.from(await r.arrayBuffer()); if (buf.length < 80 || buf.length > 3e6) continue;
-      const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) continue;
-      const sz = img.getSize(); if (!best || sz.width > best.getSize().width) best = img;
-      if (sz.width >= 128) break;
-    } catch (_) { /* try the next one */ }
-  }
-  const img = (best || circleIcon()).resize({ width: 256, height: 256, quality: 'best' });
-  fs.mkdirSync(appsDir(), { recursive: true });
-  a.icon = path.join(appsDir(), a.id + '.png'); fs.writeFileSync(a.icon, img.toPNG());
+  saveIconFiles(a, await siteIcon(ctx.ses, meta, start));
   const old = appsStore.get('apps').find((x) => x.id === a.id); if (old) removeApp(a.id, true);
   a.links = makeShortcuts(a, a.icon);
   appsStore.set('apps', appsStore.get('apps').concat([a])); appsStore.flush(); pushState(ctx);
   const done = await dialog.showMessageBox(ctx.win, { type: 'info', buttons: ['Open it', 'Done'], defaultId: 0, message: `${a.name} is installed`, detail: a.links.length ? 'Look for it on your desktop and in the Start menu.' : 'Open it any time from Comet: Settings > Apps.' });
   if (done.response === 0) openApp(a.id);
+}
+
+// Fetches the site's icon again for an installed app, from its own open page, and rewrites its shortcuts.
+async function refreshAppIcon(ctx) {
+  const a = ctx.app && appsStore.get('apps').find((x) => x.id === ctx.app.id); const tab = ctx.active;
+  if (!a || !tab) return;
+  let meta = {}; try { meta = await tab.view.webContents.executeJavaScript(META_JS); } catch (_) { /* defaults */ }
+  const img = await siteIcon(ctx.ses, meta, a.url);
+  for (const f of (a.links || [])) { try { fs.rmSync(f, { force: true }); } catch (_) { /* ignore */ } }
+  saveIconFiles(a, img); a.links = makeShortcuts(a, a.icon);
+  appsStore.set('apps', appsStore.get('apps').map((x) => (x.id === a.id ? a : x))); appsStore.flush();
+  try { ctx.win.setIcon(nativeImage.createFromPath(a.icon)); } catch (_) { /* optional */ }
+  try { ctx.win.setAppDetails({ appId: 'com.maxido.comet.app.' + a.id, appIconPath: a.ico || undefined, appIconIndex: 0, relaunchCommand: `"${launchExe()}" --app=${a.id}`, relaunchDisplayName: a.name }); } catch (_) { /* optional */ }
+  dialog.showMessageBox(ctx.win, { type: 'info', message: 'Icon updated', detail: 'If the taskbar still shows the old one, unpin and pin the app again.' });
 }
 
 function removeApp(id, keepOpen) {
