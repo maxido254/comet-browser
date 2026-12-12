@@ -6,12 +6,14 @@ plugins {
 
 android {
     signingConfigs {
-        // One fixed key for every build, so a new APK installs over the old one and keeps its data.
-        getByName("debug") {
-            storeFile = System.getenv("KS_FILE")?.let { file(it) } ?: rootProject.file("signing/comet.jks")
-            storePassword = System.getenv("KS_PASS") ?: "cometcomet"
-            keyAlias = "comet"
-            keyPassword = System.getenv("KS_PASS") ?: "cometcomet"
+        // The private key comes from GitHub secrets at build time. Without it the normal debug key is used.
+        System.getenv("KS_FILE")?.let { f ->
+            getByName("debug") {
+                storeFile = file(f)
+                storePassword = System.getenv("KS_PASS")
+                keyAlias = "comet"
+                keyPassword = System.getenv("KS_PASS")
+            }
         }
     }
     namespace = "com.xdm.app"
