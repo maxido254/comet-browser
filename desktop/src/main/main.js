@@ -105,7 +105,8 @@ function setupSession(ses, ctx) {
 }
 
 // ---------- window / tab management ----------
-function topHeight(ctx) { if (ctx.app) return 0; return TAB_H + TOOL_H + (ctx.infobar ? INFO_H : 0); }
+const APP_H = 40;
+function topHeight(ctx) { if (ctx.app) return APP_H; return TAB_H + TOOL_H + (ctx.infobar ? INFO_H : 0); }
 function layout(ctx) {
   if (!ctx.win || ctx.win.isDestroyed()) return;
   const [w, h] = ctx.win.getContentSize();
@@ -287,7 +288,7 @@ function createWindow(kind, profileId, appDef) {
     width: Math.min(1280, width), height: Math.min(820, height), minWidth: 640, minHeight: 420, show: false, backgroundColor: '#070A11',
     title: appDef ? appDef.name : 'Comet', icon: appDef && appDef.icon ? appDef.icon : path.join(__dirname, '..', '..', 'build', 'icon.png'), autoHideMenuBar: true,
   };
-  if (process.platform === 'win32' && !appDef) Object.assign(opts, { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0c1220', symbolColor: '#cfe9ff', height: TAB_H } });
+  if (process.platform === 'win32') Object.assign(opts, { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0c1220', symbolColor: '#cfe9ff', height: appDef ? APP_H : TAB_H } });
   ctx.win = new BrowserWindow(opts);
   ctx.win.setMenuBarVisibility(false);
   ctxs.set(ctx.win.id, ctx);
@@ -297,6 +298,9 @@ function createWindow(kind, profileId, appDef) {
     if (process.platform === 'win32') {
       try { ctx.win.setAppDetails({ appId: 'com.maxido.comet.app.' + appDef.id, appIconPath: appDef.ico || undefined, appIconIndex: 0, relaunchCommand: `"${launchExe()}" --app=${appDef.id}`, relaunchDisplayName: appDef.name }); } catch (_) { /* optional */ }
     }
+    ctx.topbar = uiView(ctx, 'apptitle');
+    ctx.win.contentView.addChildView(ctx.topbar);
+    ctx.topbar.webContents.on('did-finish-load', () => pushState(ctx));
     layout(ctx); newTab(ctx, appDef.url); ctx.win.show();
     return ctx;
   }
@@ -582,6 +586,19 @@ function registerIpc() {
     profiles.remove(id); return true;
   });
   handle('profile:open', (ctx, e, id) => { if (profiles.get(id)) createWindow('normal', id); });
+  handle('menu:app', (ctx, e, x, y) => {
+    const a = ctx.app; if (!a) return;
+    Menu.buildFromTemplate([
+      { label: 'Reload', accelerator: 'F5', click: () => ctx.active && ctx.active.view.webContents.reload() },
+      { label: 'Copy link', click: () => ctx.active && clipboard.writeText(ctx.active.url) },
+      { label: 'Open this page in Comet', click: () => { const w = createWindow('normal', profiles.get(a.profileId) ? a.profileId : null); const u = ctx.active ? ctx.active.url : a.url; w.topbar.webContents.once('did-finish-load', () => setTimeout(() => newTab(w, u, true), 300)); } },
+      { type: 'separator' },
+      { label: 'Zoom in', click: () => zoom(ctx, 0.5) }, { label: 'Zoom out', click: () => zoom(ctx, -0.5) }, { label: 'Actual size', click: () => zoom(ctx, 0) },
+      { type: 'separator' },
+      { label: 'Downloads', click: () => ctx.active && shell.showItemInFolder(settings.get('folder')) },
+      { label: `Uninstall ${a.name}…`, click: async () => { const r = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Uninstall', 'Cancel'], defaultId: 1, cancelId: 1, message: `Uninstall ${a.name}?`, detail: 'This removes its shortcuts. Your sign-ins stay in the profile.' }); if (r.response === 0) removeApp(a.id); } },
+    ]).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
+  });
   handle('app:install', (ctx) => installApp(ctx));
   handle('apps:list', () => appsStore.get('apps').map((a) => ({ id: a.id, name: a.name, url: a.url })));
   handle('apps:open', (ctx, e, id) => openApp(String(id)));

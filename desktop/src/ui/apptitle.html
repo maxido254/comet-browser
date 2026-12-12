@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src comet:; img-src https: http: data: comet:; style-src comet: 'unsafe-inline'; script-src comet:; font-src comet:"><title>App bar</title>
+<link rel="stylesheet" href="comet://static/common.css">
+<style>
+body{background:#0c1220;user-select:none;display:flex;align-items:center;height:40px;gap:2px;padding:0 6px;-webkit-app-region:drag;overflow:hidden}
+body.win{padding-right:150px}
+button{-webkit-app-region:no-drag}
+.ib{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--dim);position:relative;flex:none}
+.ib:hover:not(:disabled){background:#17223a;color:var(--fg)}
+.ib:disabled{opacity:.35}
+.ib svg{width:17px;height:17px}
+#fv{width:20px;height:20px;border-radius:5px;margin:0 6px 0 4px;flex:none;overflow:hidden;display:flex;align-items:center;justify-content:center;background:var(--surf2);color:var(--pri);font-size:11px;font-weight:700}
+#fv img{width:100%;height:100%}
+#t{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px;padding-left:4px}
+.badge{position:absolute;top:0;right:-2px;background:var(--pri);color:#041018;font-size:9px;font-weight:700;border-radius:99px;padding:0 4px;min-width:14px;text-align:center}
+#shield.off{opacity:.5}
+</style></head><body>
+<span id="fv"></span>
+<button class="ib" id="back" title="Back"></button><button class="ib" id="rel" title="Reload"></button>
+<span id="t"></span>
+<button class="ib" id="shield" title="Ads and trackers blocked"></button>
+<button class="ib" id="more" title="Menu"></button>
+<script src="comet://static/common.js"></script>
+<script>
+const C = window.comet;
+const set = (id, ic) => { $('#' + id).innerHTML = icon(ic); };
+set('back', 'back'); set('rel', 'reload'); set('shield', 'shield'); set('more', 'more');
+if (C.platform === 'win32') document.body.classList.add('win');
+let S = null;
+$('#back').onclick = () => C.invoke('nav:back');
+$('#rel').onclick = () => C.invoke(S && S.loading ? 'nav:stop' : 'nav:reload');
+$('#shield').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:shield', r.left, r.bottom); };
+$('#more').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:app', r.left, r.bottom); };
+C.on('state', (s) => {
+  S = s; const a = s.tabs.find((t) => t.active) || {};
+  $('#t').textContent = a.title || '';
+  $('#back').disabled = !s.canBack;
+  $('#rel').innerHTML = icon(s.loading ? 'stop' : 'reload');
+  const fv = $('#fv'); fv.textContent = (a.title || 'A')[0].toUpperCase();
+  if (a.favicon) { const im = new Image(); im.onload = () => { fv.textContent = ''; fv.append(im); }; im.src = a.favicon; }
+  const sh = $('#shield'); sh.classList.toggle('off', !s.shield); sh.querySelector('.badge')?.remove();
+  if (s.shield && s.blocked) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = s.blocked > 99 ? '99+' : s.blocked; sh.append(b); }
+});
+</script></body></html>
