@@ -148,6 +148,7 @@ function pushState(ctx) {
     loading: !!(a && a.loading), canBack: !!(a && a.view.webContents.navigationHistory.canGoBack()), canFwd: !!(a && a.view.webContents.navigationHistory.canGoForward()),
     bookmarked: !!(lib && /^https?:/.test(url) && lib.get('bookmarks').some((b) => b.url === url)),
     canBookmark: !!lib, sidebarOpen: !!ctx.sidebarOpen, videoCount: a ? a.videos.length : 0, blocked: a ? a.blocked : 0, shield: !!settings.get('adblock'), infobar: ctx.infobar,
+    canInstall: ctx.kind === 'normal' && !ctx.app && /^https?:/.test(url) && !installedFor(url),
     version: VERSION,
   };
   ctx.topbar.webContents.send('e:state', state);
@@ -581,6 +582,7 @@ function registerIpc() {
     profiles.remove(id); return true;
   });
   handle('profile:open', (ctx, e, id) => { if (profiles.get(id)) createWindow('normal', id); });
+  handle('app:install', (ctx) => installApp(ctx));
   handle('apps:list', () => appsStore.get('apps').map((a) => ({ id: a.id, name: a.name, url: a.url })));
   handle('apps:open', (ctx, e, id) => openApp(String(id)));
   handle('apps:remove', (ctx, e, id) => removeApp(String(id)));
@@ -622,6 +624,8 @@ function registerIpc() {
 // ---------- installed web apps ----------
 const launchExe = () => process.env.PORTABLE_EXECUTABLE_FILE || process.env.APPIMAGE || process.execPath;
 const appsDir = () => path.join(app.getPath('userData'), 'webapps');
+
+const installedFor = (url) => { try { const id = webapps.idFor(new URL(url).origin + '/'); return appsStore && appsStore.get('apps').some((a) => a.id === id); } catch (_) { return false; } };
 
 function openApp(id) {
   const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return false;
@@ -690,7 +694,7 @@ async function installApp(ctx) {
   a.icon = path.join(appsDir(), a.id + '.png'); fs.writeFileSync(a.icon, img.toPNG());
   const old = appsStore.get('apps').find((x) => x.id === a.id); if (old) removeApp(a.id, true);
   a.links = makeShortcuts(a, a.icon);
-  appsStore.set('apps', appsStore.get('apps').concat([a])); appsStore.flush();
+  appsStore.set('apps', appsStore.get('apps').concat([a])); appsStore.flush(); pushState(ctx);
   const done = await dialog.showMessageBox(ctx.win, { type: 'info', buttons: ['Open it', 'Done'], defaultId: 0, message: `${a.name} is installed`, detail: a.links.length ? 'Look for it on your desktop and in the Start menu.' : 'Open it any time from Comet: Settings > Apps.' });
   if (done.response === 0) openApp(a.id);
 }
@@ -699,6 +703,7 @@ function removeApp(id, keepOpen) {
   const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return;
   for (const f of (a.links || []).concat([a.icon, a.ico])) { try { if (f) fs.rmSync(f, { force: true }); } catch (_) { /* ignore */ } }
   appsStore.set('apps', appsStore.get('apps').filter((x) => x.id !== id));
+  for (const c of ctxs.values()) pushState(c);
   if (!keepOpen) for (const c of ctxs.values()) if (c.app && c.app.id === id) c.win.close();
 }
 
