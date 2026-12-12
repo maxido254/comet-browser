@@ -10,7 +10,10 @@ async function draw() {
     line('Block ads and trackers', info.adblockEngine ? 'Full filter lists loaded: ads, trackers and page cleanup, refreshed every few days' : info.adblockCount ? 'Basic list active (' + info.adblockCount.toLocaleString() + ' sites). The full lists are still loading.' : 'The block list is still loading', h('input', { class: 'switch', type: 'checkbox', checked: s.adblock, onchange: (e) => C.invoke('settings:set', { adblock: e.target.checked }) }))));
   const sw = (key, title, desc) => line(title, desc, h('input', { class: 'switch', type: 'checkbox', checked: s[key], onchange: (e) => C.invoke('settings:set', { [key]: e.target.checked }) }));
   const dots = h('div', { class: 'row' }, ...Object.entries(s.accents).map(([k, c]) => h('button', { title: k, style: `width:26px;height:26px;border-radius:50%;background:${c};border:2px solid ${k === s.accent ? '#fff' : 'transparent'}`, onclick: async () => { await C.invoke('settings:set', { accent: k }); draw(); } })));
-  root.append(h('h2', {}, 'Appearance'), h('div', { class: 'card' }, line('Accent colour', 'Comet stays dark; this changes the highlight colour.', dots)));
+  const wpNames = { none: 'Off', stars: 'Stars', aurora: 'Aurora', nebula: 'Nebula', file: 'My video or picture' };
+  const wp = h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, ...Object.entries(wpNames).map(([k, n]) => h('button', { class: 'btn sm ' + (s.wallpaper === k ? '' : 'ghost'), onclick: async () => { if (k === 'file') await C.invoke('settings:wallpaper'); else await C.invoke('settings:set', { wallpaper: k }); draw(); } }, n)));
+  root.append(h('h2', {}, 'Appearance'), h('div', { class: 'card' }, line('Accent colour', 'Comet stays dark; this changes the highlight colour.', dots),
+    line('Live wallpaper', 'Moves behind the new tab page. Pick a video (mp4, webm) or a picture or GIF of your own.' + (s.wallpaper === 'file' && s.wallpaperFile ? ' Now: ' + s.wallpaperFile.split(/[\\/]/).pop() : ''), wp)));
   // installed sites
   const ap = h('div', { class: 'card' }); root.append(h('h2', { id: 'apps' }, 'Apps'), ap);
   const drawApps = async () => {

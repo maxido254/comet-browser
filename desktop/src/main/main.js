@@ -56,7 +56,11 @@ function serveComet(ses) {
     let file = null;
     if (u.hostname === 'static') file = path.join(UI, 'static', decodeURIComponent(u.pathname));
     else if (u.hostname === 'ui') file = path.join(UI, decodeURIComponent(u.pathname).replace(/^\/+/, '').replace(/[^a-z]/gi, '') + '.html');
-    else if (PAGES.has(u.hostname)) file = path.join(UI, 'pages', u.hostname + '.html');
+    else if (u.hostname === 'wallpaper') {
+      const f = settings.get('wallpaperFile');
+      if (!f || !fs.existsSync(f) || !/\.(mp4|webm|m4v|ogv|gif|png|jpe?g|webp)$/i.test(f)) return new Response('Not found', { status: 404 });
+      return net.fetch(pathToFileURL(f).toString(), { headers: req.headers });
+    } else if (PAGES.has(u.hostname)) file = path.join(UI, 'pages', u.hostname + '.html');
     if (!file || !path.resolve(file).startsWith(path.resolve(UI) + path.sep) || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
   });
@@ -106,6 +110,11 @@ function setupSession(ses, ctx) {
 
 // ---------- window / tab management ----------
 const APP_H = 40;
+const iconCache = new Map();
+function appIconUrl(a) {
+  if (!a.icon) return '';
+  try { if (!iconCache.has(a.icon)) iconCache.set(a.icon, 'data:image/png;base64,' + fs.readFileSync(a.icon).toString('base64')); return iconCache.get(a.icon); } catch (_) { return ''; }
+}
 function topHeight(ctx) { if (ctx.app) return APP_H; return TAB_H + TOOL_H + (ctx.infobar ? INFO_H : 0); }
 function layout(ctx) {
   if (!ctx.win || ctx.win.isDestroyed()) return;
@@ -149,6 +158,7 @@ function pushState(ctx) {
     loading: !!(a && a.loading), canBack: !!(a && a.view.webContents.navigationHistory.canGoBack()), canFwd: !!(a && a.view.webContents.navigationHistory.canGoForward()),
     bookmarked: !!(lib && /^https?:/.test(url) && lib.get('bookmarks').some((b) => b.url === url)),
     canBookmark: !!lib, sidebarOpen: !!ctx.sidebarOpen, videoCount: a ? a.videos.length : 0, blocked: a ? a.blocked : 0, shield: !!settings.get('adblock'), infobar: ctx.infobar,
+    appIcon: ctx.app ? appIconUrl(ctx.app) : '', appName: ctx.app ? ctx.app.name : '',
     canInstall: ctx.kind === 'normal' && !ctx.app && /^https?:/.test(url) && !installedFor(url),
     version: VERSION,
   };
@@ -189,9 +199,20 @@ function newTab(ctx, input, activate = true) {
     w.loadURL(`comet://error?code=${code}&desc=${encodeURIComponent(desc)}&url=${encodeURIComponent(url)}` + (up ? `&http=${encodeURIComponent(up)}` : ''));
   });
   w.on('render-process-gone', () => { tab.title = 'Page crashed'; upd(); });
-  w.on('will-navigate', (e, url) => { if (/^magnet:/i.test(url)) { e.preventDefault(); offerMagnet(ctx, url); } else if (!/^(https?|comet|file|about|blob|data):/i.test(url)) e.preventDefault(); });
+  // Ad redirects and pop-ups: stay on the page when it tries to send you to an ad address, and only allow a new window right after a click or key press.
+  tab.lastInput = 0;
+  w.on('before-input-event', (e, input) => { if (input.type === 'mouseDown' || input.type === 'keyDown') tab.lastInput = Date.now(); });
+  const adNav = (url) => {
+    if (!settings.get('adblock') || !adblock.ready || !/^https?:/i.test(url)) return false;
+    const src = tab.url || undefined;
+    if (adblock.match(url, src, 'main_frame') || adblock.match(url, src, 'sub_frame')) { tab.blocked++; pushState(ctx); return true; }
+    return false;
+  };
+  w.on('will-redirect', (e, url, inPlace, isMain) => { if (isMain && adNav(url)) e.preventDefault(); });
+  w.on('will-navigate', (e, url) => { if (adNav(url)) { e.preventDefault(); return; } if (/^magnet:/i.test(url)) { e.preventDefault(); offerMagnet(ctx, url); } else if (!/^(https?|comet|file|about|blob|data):/i.test(url)) e.preventDefault(); });
   w.setWindowOpenHandler(({ url }) => {
     if (/^magnet:/i.test(url)) { offerMagnet(ctx, url); return { action: 'deny' }; }
+    if (settings.get('adblock') && /^https?:/i.test(url) && (Date.now() - tab.lastInput > 2500 || adNav(url))) { tab.blocked++; pushState(ctx); return { action: 'deny' }; }
     // An installed app keeps sign-in pop-ups ("Continue with Google") as real pop-up windows.
     if (ctx.app && /^https?:/i.test(url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, parent: ctx.win, width: 520, height: 720 } };
     if (/^(https?|comet):/i.test(url)) newTab(ctx, url, true);
@@ -416,10 +437,15 @@ function registerIpc() {
   handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
   handle('settings:set', (ctx, e, patch) => {
     const bool = (v) => typeof v === 'boolean';
-    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, accent: (v) => ACCENTS[v], connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
+    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, accent: (v) => ACCENTS[v], wallpaper: (v) => ['none', 'stars', 'aurora', 'nebula', 'file'].includes(v), connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
       simultaneous: (v) => Number.isInteger(v) && v >= 1 && v <= 10 };
     for (const [k, v] of Object.entries(patch || {})) if (ok[k] && ok[k](v)) settings.data[k] = v;
     settings.save(); aria.applySettings(); broadcast('theme', ACCENTS[settings.get('accent')]); for (const c of ctxs.values()) pushState(c); return settings.data;
+  });
+  handle('settings:wallpaper', async (ctx) => {
+    const r = await dialog.showOpenDialog(ctx.win, { title: 'Choose a live wallpaper', properties: ['openFile'], filters: [{ name: 'Video or picture', extensions: ['mp4', 'webm', 'm4v', 'gif', 'png', 'jpg', 'jpeg', 'webp'] }] });
+    if (!r.canceled && r.filePaths[0]) { settings.data.wallpaperFile = r.filePaths[0]; settings.data.wallpaper = 'file'; settings.data.wallpaperStamp = Date.now(); settings.save(); broadcast('theme', ACCENTS[settings.get('accent')]); }
+    return settings.data;
   });
   handle('settings:folder', async (ctx) => {
     const r = await dialog.showOpenDialog(ctx.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.get('folder') });
@@ -598,13 +624,13 @@ function registerIpc() {
       { label: 'Zoom in', click: () => zoom(ctx, 0.5) }, { label: 'Zoom out', click: () => zoom(ctx, -0.5) }, { label: 'Actual size', click: () => zoom(ctx, 0) },
       { type: 'separator' },
       { label: 'Downloads', click: () => ctx.active && shell.showItemInFolder(settings.get('folder')) },
-      { label: `Uninstall ${a.name}…`, click: async () => { const r = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Uninstall', 'Cancel'], defaultId: 1, cancelId: 1, message: `Uninstall ${a.name}?`, detail: 'This removes its shortcuts. Your sign-ins stay in the profile.' }); if (r.response === 0) removeApp(a.id); } },
+      { label: `Uninstall ${a.name}…`, click: () => uninstallApp(ctx.win, a.id) },
     ]).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
   });
   handle('app:install', (ctx) => installApp(ctx));
   handle('apps:list', () => appsStore.get('apps').map((a) => ({ id: a.id, name: a.name, url: a.url })));
   handle('apps:open', (ctx, e, id) => openApp(String(id)));
-  handle('apps:remove', (ctx, e, id) => removeApp(String(id)));
+  handle('apps:remove', (ctx, e, id) => uninstallApp(ctx.win, String(id)));
   handle('win:new', (ctx, e, kind) => { if (['normal', 'private', 'tor'].includes(kind)) createWindow(kind, ctx.profileId); });
   handle('app:openExternal', (ctx, e, url) => { if (/^https:\/\/(github\.com|wa\.me)\//.test(url)) shell.openExternal(url); });
   handle('err:retry', (ctx, e, url) => { if (ctx.active && /^https?:/.test(url)) ctx.active.view.webContents.loadURL(url); });
@@ -752,10 +778,27 @@ async function refreshAppIcon(ctx) {
   dialog.showMessageBox(ctx.win, { type: 'info', message: 'Icon updated', detail: 'If the taskbar still shows the old one, unpin and pin the app again.' });
 }
 
-function removeApp(id, keepOpen) {
+// Uninstalling removes the shortcuts, icon files and the app's entry, and (by default) the site's saved data too.
+async function uninstallApp(win, id) {
+  const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return;
+  const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Uninstall', 'Cancel'], defaultId: 1, cancelId: 1, message: `Uninstall ${a.name}?`, detail: 'Its shortcuts and icon are removed.',
+    checkboxLabel: `Also delete ${a.name}'s data (sign-in, cookies, cache and storage) from this profile`, checkboxChecked: true });
+  if (r.response !== 0) return;
+  await removeApp(id, false, r.checkboxChecked);
+}
+
+async function removeApp(id, keepOpen, wipeData) {
   const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return;
   for (const f of (a.links || []).concat([a.icon, a.ico])) { try { if (f) fs.rmSync(f, { force: true }); } catch (_) { /* ignore */ } }
-  appsStore.set('apps', appsStore.get('apps').filter((x) => x.id !== id));
+  appsStore.set('apps', appsStore.get('apps').filter((x) => x.id !== id)); appsStore.flush();
+  iconCache.delete(a.icon);
+  if (wipeData) {
+    try {
+      const pid = profiles.get(a.profileId) ? a.profileId : null;
+      const s = pid ? session.fromPartition(profiles.partition(pid)) : null;
+      if (s) { await s.clearStorageData({ origin: new URL(a.url).origin }); await s.clearCache(); }
+    } catch (_) { /* best effort */ }
+  }
   for (const c of ctxs.values()) pushState(c);
   if (!keepOpen) for (const c of ctxs.values()) if (c.app && c.app.id === id) c.win.close();
 }
@@ -816,7 +859,7 @@ if (SMOKE) app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const root = app.getPath('userData');
   settings = new JsonStore(path.join(root, 'settings.json'), {
-    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: false, accent: 'space', connections: 16, simultaneous: 5, uploadLimit: '0',
+    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: false, accent: 'space', wallpaper: 'stars', wallpaperFile: '', wallpaperStamp: 0, connections: 16, simultaneous: 5, uploadLimit: '0',
     folder: path.join(app.getPath('downloads'), 'Comet Downloads'),
   });
   fs.mkdirSync(settings.get('folder'), { recursive: true });
@@ -859,8 +902,8 @@ app.whenReady().then(async () => {
   const open = () => { if (!(launchId && openApp(launchId))) createWindow('normal'); if (splash) setTimeout(() => splash.destroy(), 400); };
   if (SMOKE) return smoke();
   setTimeout(open, launchId ? 0 : Math.max(0, 1600 - (Date.now() - started)));
-  app.on('second-instance', (_e, argv) => { const id = webapps.appIdArg(argv); if (id && openApp(id)) return; const w = BrowserWindow.getAllWindows().find((x) => ctxs.has(x.id)); if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
-  app.on('activate', () => { if (!ctxs.size) createWindow('normal'); });
+  app.on('second-instance', (_e, argv) => { const id = webapps.appIdArg(argv); if (id && openApp(id)) return; const w = BrowserWindow.getAllWindows().find((x) => ctxs.has(x.id) && !ctxs.get(x.id).app); if (!w) { createWindow('normal'); return; } if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+  app.on('activate', () => { if (![...ctxs.values()].some((c) => !c.app)) createWindow('normal'); });
 });
 
 async function smoke() {

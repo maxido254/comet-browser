@@ -32,11 +32,11 @@ $('#shield').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(
 $('#more').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:app', r.left, r.bottom); };
 C.on('state', (s) => {
   S = s; const a = s.tabs.find((t) => t.active) || {};
-  $('#t').textContent = a.title || '';
+  $('#t').textContent = a.title || s.appName || '';
   $('#back').disabled = !s.canBack;
   $('#rel').innerHTML = icon(s.loading ? 'stop' : 'reload');
-  const fv = $('#fv'); fv.textContent = (a.title || 'A')[0].toUpperCase();
-  if (a.favicon) { const im = new Image(); im.onload = () => { fv.textContent = ''; fv.append(im); }; im.src = a.favicon; }
+  const fv = $('#fv'); fv.textContent = (s.appName || a.title || 'A')[0].toUpperCase();
+  if (s.appIcon) { if (fv.dataset.src !== s.appIcon) { fv.dataset.src = s.appIcon; const im = new Image(); im.onload = () => { fv.textContent = ''; fv.append(im); }; im.src = s.appIcon; } } else if (a.favicon) { const im = new Image(); im.onload = () => { fv.textContent = ''; fv.append(im); }; im.src = a.favicon; }
   const sh = $('#shield'); sh.classList.toggle('off', !s.shield); sh.querySelector('.badge')?.remove();
   if (s.shield && s.blocked) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = s.blocked > 99 ? '99+' : s.blocked; sh.append(b); }
 });
