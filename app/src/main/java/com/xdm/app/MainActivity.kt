@@ -30,6 +30,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -670,6 +671,25 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
         item {
             SettingSwitch("Block third-party cookies", null, Settings.blockThirdParty) {
                 Settings.blockThirdParty = it; Settings.save(); host.applyPrivacyToAll()
+            }
+        }
+        item { SectionTitle("Live wallpaper") }
+        item {
+            val ctxW = LocalContext.current
+            val pickWp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+                if (uri != null) {
+                    try { ctxW.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    Settings.wallpaperUri = uri.toString(); Settings.wallpaper = "file"; Settings.save()
+                }
+            }
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text("Moves behind the home page. Pick a video or picture of your own.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((id, label) in listOf("none" to "Off", "stars" to "Stars", "aurora" to "Aurora", "nebula" to "Nebula")) {
+                        FilterChip(selected = Settings.wallpaper == id, onClick = { Settings.wallpaper = id; Settings.save() }, label = { Text(label) })
+                    }
+                    FilterChip(selected = Settings.wallpaper == "file", onClick = { pickWp.launch(arrayOf("video/*", "image/*")) }, label = { Text("My video or picture") })
+                }
             }
         }
         item { SectionTitle("Colour") }

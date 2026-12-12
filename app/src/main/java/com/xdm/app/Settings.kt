@@ -35,6 +35,8 @@ object Settings {
     var gpc by mutableStateOf(true)
     var blockThirdParty by mutableStateOf(true)
     var accent by mutableStateOf("space")
+    var wallpaper by mutableStateOf("stars") // none, stars, aurora, nebula or file
+    var wallpaperUri by mutableStateOf("")
     var adBlock by mutableStateOf(true)
     var cosmetic by mutableStateOf(true)
     var autoUpdateLists by mutableStateOf(true)
@@ -70,6 +72,8 @@ object Settings {
         gpc = prefs.getBoolean("gpc", true)
         blockThirdParty = prefs.getBoolean("blockThirdParty", true)
         accent = prefs.getString("accent", "space") ?: "space"
+        wallpaper = prefs.getString("wallpaper", "stars") ?: "stars"
+        wallpaperUri = prefs.getString("wallpaperUri", "") ?: ""
         adBlock = prefs.getBoolean("adblock", true)
         cosmetic = prefs.getBoolean("cosmetic", true)
         autoUpdateLists = prefs.getBoolean("autoupdate", true)
@@ -100,6 +104,8 @@ object Settings {
             .putBoolean("gpc", gpc)
             .putBoolean("blockThirdParty", blockThirdParty)
             .putString("accent", accent)
+            .putString("wallpaper", wallpaper)
+            .putString("wallpaperUri", wallpaperUri)
             .putBoolean("adblock", adBlock)
             .putBoolean("cosmetic", cosmetic)
             .putBoolean("autoupdate", autoUpdateLists)

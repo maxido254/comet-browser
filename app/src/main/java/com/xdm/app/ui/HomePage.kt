@@ -75,8 +75,11 @@ fun HomePage(
         if (showNews) News.load(Settings.newsFeed)
     }
 
+    val live = !incognito && Settings.wallpaper != "none"
+    Box(Modifier.fillMaxSize().background(cs.background)) {
+    if (live) LiveWallpaper()
     LazyColumn(
-        Modifier.fillMaxSize().background(cs.background),
+        Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -204,6 +207,7 @@ fun HomePage(
         }
 
         item { Spacer(Modifier.height(12.dp)) }
+    }
     }
 
     removing?.let { s ->
