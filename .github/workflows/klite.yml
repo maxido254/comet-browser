@@ -37,9 +37,11 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.KEYSTOREPASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/comet.jks"
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/comet.jks"
             echo "KS_FILE=$RUNNER_TEMP/comet.jks" >> "$GITHUB_ENV"
-            echo "KS_PASS=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            PASS=$(printf '%s\n' "$KEYSTORE_PASSWORD" | tr -d '\r' | grep -v "^[[:space:]]*$" | tail -n 1 | tr -d ' ')
+            echo "::add-mask::$PASS"
+            echo "KS_PASS=$PASS" >> "$GITHUB_ENV"
           fi
       - name: Build debug APK
         working-directory: klite
