@@ -90,12 +90,14 @@ function setupSession(ses, ctx) {
       item.setSavePath(uniquePath(settings.get('folder'), name));
     };
     if (ses.__cometCtx.kind === 'tor' || !aria.available() || !/^https?:/i.test(url)) return nativeSave();
+    // Read everything from the item now: once the download is cancelled the object cannot be used any more.
+    const info = { suggested: item.getFilename(), mime: item.getMimeType(), disposition: item.getContentDisposition(), referer: wc && wc.getURL && /^https?:/.test(wc.getURL()) ? wc.getURL() : '' };
     e.preventDefault();
     (async () => {
       const cookies = await ses.cookies.get({ url }).catch(() => []);
       const gid = await aria.addUrl({
-        url, referer: wc && wc.getURL && /^https?:/.test(wc.getURL()) ? wc.getURL() : '', cookies, userAgent: ses.getUserAgent(),
-        suggested: item.getFilename(), mime: item.getMimeType(), disposition: item.getContentDisposition(),
+        url, referer: info.referer, cookies, userAgent: ses.getUserAgent(),
+        suggested: info.suggested, mime: info.mime, disposition: info.disposition,
       });
       return gid;
     })().then(() => broadcast('toast', 'Download started')).catch((err) => dialog.showErrorBox('Download failed', err.message));
