@@ -432,6 +432,8 @@ function registerIpc() {
     torAvailable: tor.available(), engineAvailable: aria.available(), name: os.userInfo().username,
     adblockCount: hooks.set.size, adblockEngine: adblock.ready, adblockRules: adblock.info().rules, adblockState: adblock.state, blocked: hooks.blockedCount,
   }));
+  handle('adblock:custom:get', () => adblock.getCustom());
+  handle('adblock:custom:set', (ctx, e, text) => adblock.setCustom(typeof text === 'string' ? text.slice(0, 200000) : ''));
   handle('adblock:info', () => adblock.info());
   handle('adblock:update', () => { adblock.update(); return adblock.info(); });
   handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));

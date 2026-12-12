@@ -13,7 +13,7 @@ async function draw() {
   const wpNames = { none: 'Off', stars: 'Stars', aurora: 'Aurora', nebula: 'Nebula', file: 'My video or picture' };
   const wp = h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, ...Object.entries(wpNames).map(([k, n]) => h('button', { class: 'btn sm ' + (s.wallpaper === k ? '' : 'ghost'), onclick: async () => { if (k === 'file') await C.invoke('settings:wallpaper'); else await C.invoke('settings:set', { wallpaper: k }); draw(); } }, n)));
   root.append(h('h2', {}, 'Appearance'), h('div', { class: 'card' }, line('Accent colour', 'Comet stays dark; this changes the highlight colour.', dots),
-    line('Live wallpaper', 'Moves behind the new tab page. Pick a video (mp4, webm) or a picture or GIF of your own.' + (s.wallpaper === 'file' && s.wallpaperFile ? ' Now: ' + s.wallpaperFile.split(/[\\/]/).pop() : ''), wp)));
+    line('Custom wallpaper', 'Pick your own video (mp4, webm), GIF or picture. It plays behind the new tab page.' + (s.wallpaper === 'file' && s.wallpaperFile ? ' Now: ' + s.wallpaperFile.split(/[\\/]/).pop() : ''), wp)));
   // installed sites
   const ap = h('div', { class: 'card' }); root.append(h('h2', { id: 'apps' }, 'Apps'), ap);
   const drawApps = async () => {
@@ -23,6 +23,13 @@ async function draw() {
       h('button', { class: 'btn sm', onclick: () => C.invoke('apps:open', a.id) }, 'Open'), h('button', { class: 'btn sm', onclick: async () => { await C.invoke('apps:remove', a.id); drawApps(); } }, 'Remove')));
   };
   drawApps();
+  // the person's own filter rules
+  const mine = h('textarea', { rows: 6, spellcheck: false, placeholder: '||ads.example.com^\nexample.com##.banner\n*##.sponsored-box', style: 'width:100%;background:var(--surf2);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:10px;font-family:monospace;font-size:12.5px' });
+  const mineMsg = h('span', { class: 'small dim' });
+  C.invoke('adblock:custom:get').then((t) => { mine.value = t; });
+  root.append(h('h2', { id: 'myfilters' }, 'My filters'), h('div', { class: 'card' },
+    h('div', { class: 'small dim', style: 'padding-bottom:8px' }, 'Add your own rules, one per line, in the usual ad-blocker format: "||site.com^" blocks a site, "site.com##.box" hides an element on that site. They apply straight away.'),
+    mine, h('div', { class: 'line' }, mineMsg, h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: async () => { const n = await C.invoke('adblock:custom:set', mine.value); mineMsg.textContent = n + ' rules saved and active'; } }, 'Save'))));
   // filter lists (like the Android app's "update rules")
   const fl = h('div', { class: 'card' }); root.append(h('h2', { id: 'filters' }, 'Filter lists'), fl);
   const drawLists = (i) => {

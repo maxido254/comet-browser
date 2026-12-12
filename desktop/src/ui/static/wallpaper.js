@@ -106,6 +106,11 @@
     if (reduce) { const once = draw(); setTimeout(() => once(), 100); return; }
     stop = draw();
   }
+  const btn = document.createElement('button');
+  btn.textContent = 'Change wallpaper'; btn.title = 'Choose your own video or picture';
+  btn.style.cssText = 'position:fixed;right:14px;bottom:14px;background:rgba(20,30,55,.72);color:#cfe9ff;border:1px solid #243456;border-radius:99px;padding:7px 14px;font-size:12px;cursor:pointer;backdrop-filter:blur(6px)';
+  btn.onclick = () => C.invoke('settings:wallpaper');
+  document.body.append(btn);
   C.on('theme', apply);
   apply();
 })();

@@ -206,6 +206,18 @@ fun HomePage(
             }
         }
 
+        if (!incognito) item {
+            val ctxW = androidx.compose.ui.platform.LocalContext.current
+            val pickWp = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri: android.net.Uri? ->
+                if (uri != null) {
+                    try { ctxW.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    Settings.wallpaperUri = uri.toString(); Settings.wallpaper = "file"; Settings.save()
+                }
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                TextButton(onClick = { pickWp.launch(arrayOf("video/*", "image/*")) }) { Text("Change wallpaper", color = cs.onSurfaceVariant) }
+            }
+        }
         item { Spacer(Modifier.height(12.dp)) }
     }
     }

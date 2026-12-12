@@ -105,10 +105,19 @@ class Hooks {
       } catch (_) { /* never break page loads */ }
       try {
         const st = this.getSettings();
+        let rh = null;
         if (st.blockThirdPartyCookies && d.resourceType !== 'mainFrame' && isThirdParty(this.topUrl(d.webContentsId), d.url)) {
-          const rh = d.responseHeaders || {}; for (const k of Object.keys(rh)) if (k.toLowerCase() === 'set-cookie') delete rh[k];
-          return cb({ responseHeaders: rh });
+          rh = d.responseHeaders || {}; for (const k of Object.keys(rh)) if (k.toLowerCase() === 'set-cookie') delete rh[k];
         }
+        if (st.adblock && this.adblock && this.adblock.ready && (d.resourceType === 'mainFrame' || d.resourceType === 'subFrame') && /^https?:/i.test(d.url)) {
+          const dirs = this.adblock.csp(d.url, d.resourceType === 'mainFrame' ? undefined : (this.topUrl(d.webContentsId) || d.referrer), d.resourceType);
+          if (dirs) {
+            rh = rh || d.responseHeaders || {};
+            const key = Object.keys(rh).find((k) => k.toLowerCase() === 'content-security-policy') || 'Content-Security-Policy';
+            rh[key] = [].concat(rh[key] || []).concat(dirs);
+          }
+        }
+        if (rh) return cb({ responseHeaders: rh });
       } catch (_) { /* ignore */ }
       cb({});
     });

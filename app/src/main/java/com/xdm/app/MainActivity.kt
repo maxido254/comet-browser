@@ -683,12 +683,12 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
                 }
             }
             Column(Modifier.padding(vertical = 4.dp)) {
-                Text("Moves behind the home page. Pick a video or picture of your own.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Moves behind the home page. Pick a video, GIF or picture of your own.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((id, label) in listOf("none" to "Off", "stars" to "Stars", "aurora" to "Aurora", "nebula" to "Nebula")) {
                         FilterChip(selected = Settings.wallpaper == id, onClick = { Settings.wallpaper = id; Settings.save() }, label = { Text(label) })
                     }
-                    FilterChip(selected = Settings.wallpaper == "file", onClick = { pickWp.launch(arrayOf("video/*", "image/*")) }, label = { Text("My video or picture") })
+                    FilterChip(selected = Settings.wallpaper == "file", onClick = { pickWp.launch(arrayOf("video/*", "image/*")) }, label = { Text("Custom (pick a file)") })
                 }
             }
         }

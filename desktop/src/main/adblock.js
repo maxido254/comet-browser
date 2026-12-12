@@ -15,6 +15,13 @@ const LISTS = [
   { id: 'ublock-badware', name: 'uBlock badware', url: 'https://ublockorigin.github.io/uAssets/filters/badware.txt' },
   { id: 'ublock-quick', name: 'uBlock quick fixes (YouTube and others)', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt' },
   { id: 'ublock-unbreak', name: 'uBlock unbreak (stops sites breaking)', url: 'https://ublockorigin.github.io/uAssets/filters/unbreak.txt' },
+  { id: 'ublock-annoy', name: 'uBlock annoyances (pop-ups, overlays)', url: 'https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt' },
+  { id: 'ublock-cookies', name: 'uBlock cookie notices', url: 'https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt' },
+  { id: 'ublock-abuse', name: 'uBlock resource abuse', url: 'https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt' },
+  { id: 'adguard-tracking', name: 'AdGuard tracking protection', url: 'https://filters.adtidy.org/extension/ublock/filters/3.txt' },
+  { id: 'adguard-popups', name: 'AdGuard pop-up blocker', url: 'https://filters.adtidy.org/extension/ublock/filters/19.txt' },
+  { id: 'adguard-mobile', name: 'AdGuard mobile ads', url: 'https://filters.adtidy.org/extension/ublock/filters/11.txt' },
+  { id: 'adaway', name: 'AdAway hosts', url: 'https://adaway.org/hosts.txt' },
   { id: 'peterlowe', name: 'Peter Lowe ad servers', url: 'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=1&mimetype=plaintext' },
   { id: 'adguard-base', name: 'AdGuard base', url: 'https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt' },
 ];
@@ -102,6 +109,7 @@ class Adblock {
     try {
       let text = '';
       for (const l of LISTS) { try { text += fs.readFileSync(path.join(this.dir, l.id + '.txt'), 'utf8') + '\n'; } catch (_) { /* skip */ } }
+      text += '\n' + this.getCustom() + '\n';
       if (text.length > 1000) {
         const e = await this.build(text);
         try { const src = this.prebuilt || this.engine; if (src && src.resources) e.resources = src.resources; } catch (_) { /* scriptlets optional */ }
@@ -117,6 +125,27 @@ class Adblock {
     this.message = failed.length === 0 ? 'Updated ' + ok + ' lists' : ok === 0 ? 'Could not download the lists. Check your connection.' : 'Updated ' + ok + ' lists. Failed: ' + failed.join(', ');
     this.updating = false; this.changed();
     return this.info();
+  }
+  // Content-Security-Policy additions from "$csp" filters (they switch off inline ad scripts on a page).
+  csp(url, sourceUrl, resourceType) {
+    if (!this.ready || typeof this.engine.getCSPDirectives !== 'function') return null;
+    try {
+      const d = this.engine.getCSPDirectives(this.lib.Request.fromRawDetails({ url, sourceUrl: sourceUrl || undefined, type: TYPE[resourceType] || 'other' }));
+      return d && d.length ? d : null;
+    } catch (_) { return null; }
+  }
+  // The person's own filters ("My filters"): one rule per line, applied at once without rebuilding everything.
+  customFile() { return path.join(this.dir, 'custom.txt'); }
+  getCustom() { try { return fs.readFileSync(this.customFile(), 'utf8'); } catch (_) { return ''; } }
+  setCustom(text) {
+    const clean = (t) => String(t || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && l.length < 500 && !l.startsWith('!'));
+    const before = clean(this.getCustom()); const after = clean(text).slice(0, 5000);
+    fs.mkdirSync(this.dir, { recursive: true }); fs.writeFileSync(this.customFile(), after.join('\n'));
+    if (this.ready && typeof this.engine.updateFromDiff === 'function') {
+      try { this.engine.updateFromDiff({ added: after.filter((l) => !before.includes(l)), removed: before.filter((l) => !after.includes(l)) }); } catch (_) { /* applied on next rebuild */ }
+    }
+    try { fs.writeFileSync(this.file, Buffer.from(this.engine.serialize())); } catch (_) { /* cache optional */ }
+    return after.length;
   }
   // Returns null (allow) or { redirect } / {} (block).
   match(url, sourceUrl, resourceType) {
