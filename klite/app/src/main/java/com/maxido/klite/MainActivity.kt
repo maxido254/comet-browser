@@ -203,12 +203,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun dnsName(ip: String) = when (ip) { "1.1.1.1" -> "Cloudflare"; "8.8.8.8" -> "Google"; "9.9.9.9" -> "Quad9"; else -> ip }
+    private fun dnsName(ip: String) = when (ip) { "1.1.1.1" -> "Cloudflare"; "8.8.8.8" -> "Google"; "9.9.9.9" -> "Quad9"; "94.140.14.14" -> "AdGuard DNS"; else -> ip }
 
     private fun pickDns() {
-        val ips = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
+        val ips = listOf("94.140.14.14", "1.1.1.1", "8.8.8.8", "9.9.9.9")
         AlertDialog.Builder(this).setTitle("DNS server")
-            .setSingleChoiceItems(arrayOf("Cloudflare (1.1.1.1)", "Google (8.8.8.8)", "Quad9 (9.9.9.9)"), ips.indexOf(Prefs.upstream)) { d, i ->
+            .setSingleChoiceItems(arrayOf("AdGuard DNS (blocks ads itself, 94.140.14.14)", "Cloudflare (1.1.1.1)", "Google (8.8.8.8)", "Quad9 (9.9.9.9)"), ips.indexOf(Prefs.upstream)) { d, i ->
                 Prefs.upstream = ips[i]; d.dismiss()
                 if (KLiteVpnService.running) KLiteVpnService.send(this, KLiteVpnService.ACTION_RESTART)
                 showMain()

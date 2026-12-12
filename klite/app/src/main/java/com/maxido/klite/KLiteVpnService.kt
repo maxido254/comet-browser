@@ -24,7 +24,7 @@ class KLiteVpnService : VpnService() {
         const val ACTION_RESTART = "com.maxido.klite.RESTART"
         private val DNS_IP = byteArrayOf(10, 111, 222.toByte(), 1)
         // Well-known public DNS servers: apps that talk to these directly are caught as well.
-        private val PUBLIC_DNS = listOf("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220")
+        private val PUBLIC_DNS = listOf("94.140.14.14", "94.140.15.15", "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220")
         private val WATCHED: List<ByteArray> = listOf(DNS_IP) + PUBLIC_DNS.map { s -> s.split('.').map { it.toInt().toByte() }.toByteArray() }
         @Volatile var running = false
 

@@ -27,7 +27,7 @@ object Prefs {
         set(v) { p.edit().putStringSet("custom", v).apply() }
 
     var upstream: String
-        get() = p.getString("upstream", "1.1.1.1") ?: "1.1.1.1"
+        get() = p.getString("upstream", "94.140.14.14") ?: "94.140.14.14"
         set(v) { p.edit().putString("upstream", v).apply() }
 
     var blockedTotal: Long
