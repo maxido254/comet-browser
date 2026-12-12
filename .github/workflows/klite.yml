@@ -43,10 +43,10 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp "$(ls klite/app/build/outputs/apk/debug/*.apk | head -n 1)" "out/K-Lite-${{ github.run_number }}.apk"
+          cp "$(ls klite/app/build/outputs/apk/debug/*.apk | head -n 1)" "out/K-Lite-1.0.0.1.apk"
       - name: Publish release with the APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: klite-${{ github.run_number }}
-          name: K-Lite ${{ github.run_number }}
+          tag_name: klite-v1.0.0.1
+          name: K-Lite 1.0.0.1
           files: out/*.apk

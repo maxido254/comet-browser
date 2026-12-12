@@ -56,11 +56,11 @@ jobs:
           mkdir -p out
           cp dist/*.exe dist/*.AppImage dist/*.deb out/ 2>/dev/null || true
           ls -la out
-          for f in out/*; do b=$(basename "$f"); mv "$f" "out/Comet-PC-${{ github.run_number }}-${b// /-}"; done
+          for f in out/*; do b=$(basename "$f"); mv "$f" "out/Comet-PC-1.0.0.1-${b// /-}"; done
           ls -la out
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-${{ github.run_number }}
-          name: Comet for PC ${{ github.run_number }}
+          tag_name: desktop-v1.0.0.1
+          name: Comet for PC 1.0.0.1
           files: desktop/out/*

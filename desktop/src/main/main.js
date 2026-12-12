@@ -8,7 +8,7 @@ const os = require('os');
 const { pathToFileURL } = require('url');
 
 const SMOKE = process.argv.includes('--smoke');
-const VERSION = app.getVersion();
+const VERSION = require('../../package.json').cometVersion || app.getVersion();
 const UI = path.join(__dirname, '..', 'ui');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const PAGES = new Set(['newtab', 'downloads', 'torrents', 'passwords', 'bookmarks', 'history', 'settings', 'about', 'torwait', 'error']);

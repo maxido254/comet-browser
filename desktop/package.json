@@ -2,6 +2,7 @@
   "name": "comet-browser",
   "productName": "Comet",
   "version": "1.0.0",
+  "cometVersion": "1.0.0.1",
   "description": "Comet: a fast, private browser with a built-in download and torrent manager.",
   "main": "src/main/main.js",
   "author": {
