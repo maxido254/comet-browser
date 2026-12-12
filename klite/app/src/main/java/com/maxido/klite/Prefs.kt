@@ -21,6 +21,11 @@ object Prefs {
         get() = p.getStringSet("allowed", emptySet()) ?: emptySet()
         set(v) { p.edit().putStringSet("allowed", v).apply() }
 
+    /** Names the person chose to block themselves; these win over every list. */
+    var custom: Set<String>
+        get() = p.getStringSet("custom", emptySet()) ?: emptySet()
+        set(v) { p.edit().putStringSet("custom", v).apply() }
+
     var upstream: String
         get() = p.getString("upstream", "1.1.1.1") ?: "1.1.1.1"
         set(v) { p.edit().putString("upstream", v).apply() }
@@ -35,19 +40,20 @@ object Prefs {
 }
 
 object Stats {
-    class Entry(val name: String, val time: Long)
+    class Entry(val name: String, val time: Long, val app: String, val blocked: Boolean)
 
     @Volatile var total = 0L
     @Volatile var blocked = 0L
     private val recent = ArrayDeque<Entry>()
 
-    @Synchronized fun record(name: String, wasBlocked: Boolean) {
+    @Synchronized fun record(name: String, wasBlocked: Boolean, app: String = "") {
         total++
-        if (wasBlocked) {
-            blocked++
-            recent.addFirst(Entry(name, System.currentTimeMillis()))
-            while (recent.size > 300) recent.removeLast()
-        }
+        if (wasBlocked) blocked++
+        // Keep the latest lookup of each name once, so the list shows what apps really ask for.
+        val it = recent.iterator()
+        while (it.hasNext()) { val e = it.next(); if (e.name == name && e.app == app) { it.remove(); break } }
+        recent.addFirst(Entry(name, System.currentTimeMillis(), app, wasBlocked))
+        while (recent.size > 400) recent.removeLast()
     }
 
     @Synchronized fun recentList(): List<Entry> = recent.toList()

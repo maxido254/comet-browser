@@ -2,6 +2,7 @@ package com.maxido.klite
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.widget.Toast
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -160,7 +161,7 @@ class MainActivity : Activity() {
             addView(hint, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
             addView(row("Test blocking", "Check that ads are being stopped") { runTest() })
             addView(row("Apps", "Choose which apps are covered") { showApps() })
-            addView(row("Activity", "See what was blocked") { showActivity() })
+            addView(row("Lookups", "See what apps ask for and block more") { showActivity() })
             addView(row("Filter lists", "${Blocklist.count} names") { showLists() })
             addView(row("Allowed websites", "Sites that must never be blocked") { showAllowed() })
             addView(row("DNS server", "Currently ${dnsName(Prefs.upstream)}") { pickDns() })
@@ -269,22 +270,54 @@ class MainActivity : Activity() {
     private fun showActivity() {
         screen = "activity"
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val v = page("Activity", true) {
-            addView(button("Clear") { Stats.clear() }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+        var onlyBlocked = false
+        val v = page("Lookups", true) {
+            addView(text("Every website name your apps ask for. Tap one to block it (or to let it through again). Use this to catch ads that no list knows: open the app, watch what it asks for, and block the ad servers.", 12f, DIM).apply { setPadding(0, 0, 0, dp(10)) })
+            addView(LinearLayout(this@MainActivity).apply {
+                addView(button("Clear") { Stats.clear() }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
+                addView(button("Blocked only") { onlyBlocked = !onlyBlocked })
+            }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
             addView(box)
         }
         setContentView(v)
         val fmt = DateFormat.getTimeInstance(DateFormat.MEDIUM)
-        every(1000) {
+        every(1500) {
             box.removeAllViews()
-            val l = Stats.recentList()
-            if (l.isEmpty()) box.addView(text(if (KLiteVpnService.running) "Nothing blocked yet." else "Turn K-Lite on to see what it blocks.", 14f, DIM))
-            for (e in l.take(120)) box.addView(LinearLayout(this).apply {
+            val l = Stats.recentList().filter { !onlyBlocked || it.blocked }
+            if (l.isEmpty()) box.addView(text(if (KLiteVpnService.running) "Nothing yet. Use another app for a moment." else "Turn K-Lite on to see lookups.", 14f, DIM))
+            for (e in l.take(150)) box.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(6))
-                addView(text(e.name, 14f))
-                addView(text(fmt.format(Date(e.time)), 11f, DIM))
+                addView(text((if (e.blocked) "Blocked  " else "") + e.name, 14f))
+                addView(text((if (e.app.isNotEmpty()) e.app + "  ·  " else "") + fmt.format(Date(e.time)), 11f, DIM))
+                setOnClickListener { toggleName(e.name, e.blocked) }
             })
         }
+    }
+
+    /** Lets the person block a name an app asks for, or let a blocked one through. */
+    private fun toggleName(name: String, wasBlocked: Boolean) {
+        val parts = name.split('.')
+        val base = if (parts.size > 2) parts.takeLast(2).joinToString(".") else name
+        val b = AlertDialog.Builder(this).setTitle(name)
+        if (wasBlocked) {
+            b.setMessage("This name is blocked. Allow it again?")
+            b.setPositiveButton("Allow") { _, _ ->
+                Prefs.custom = Prefs.custom - name - base
+                Prefs.allowed = Prefs.allowed + name
+                Toast.makeText(this, "Allowed", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            b.setMessage("Block this name, or everything under $base?")
+            b.setPositiveButton("Block $base") { _, _ ->
+                Prefs.custom = Prefs.custom + base; Prefs.allowed = Prefs.allowed - name - base
+                Toast.makeText(this, "Blocked", Toast.LENGTH_SHORT).show()
+            }
+            b.setNeutralButton("Only this name") { _, _ ->
+                Prefs.custom = Prefs.custom + name; Prefs.allowed = Prefs.allowed - name
+                Toast.makeText(this, "Blocked", Toast.LENGTH_SHORT).show()
+            }
+        }
+        b.setNegativeButton("Cancel", null).show()
     }
 
     private fun showLists() {
@@ -293,7 +326,7 @@ class MainActivity : Activity() {
         val st = text("", 12f, DIM)
         val v = page("Filter lists", true) {
             addView(card(info, st))
-            addView(text("Lists used: Peter Lowe's ad servers, StevenBlack hosts, AdGuard DNS filter, Hagezi Pro. They refresh by themselves every few days.", 12f, DIM).apply { setPadding(0, 0, 0, dp(14)) })
+            addView(text("Lists used: Peter Lowe's ad servers, StevenBlack hosts, AdGuard DNS filter, AdAway, Hagezi Pro. They refresh by themselves every few days.", 12f, DIM).apply { setPadding(0, 0, 0, dp(14)) })
             addView(button("Update now") { thread { Blocklist.update(this@MainActivity) } })
         }
         setContentView(v)

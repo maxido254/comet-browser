@@ -17,6 +17,32 @@ if (location.protocol === 'comet:') {
       for (const sc of inj.scripts || []) { try { webFrame.executeJavaScript(sc); } catch (_) { /* skip a bad rule */ } }
     }
   } catch (_) { /* blocker not ready */ }
+  // Hide ad boxes by what the page really contains (class names, ids, links), including content added later.
+  try {
+    const seenC = new Set(); const seenI = new Set(); const seenH = new Set(); let timer = 0; let busy = false;
+    const scan = async () => {
+      timer = 0; if (busy || !document.documentElement) return; busy = true;
+      try {
+        const classes = []; const ids = []; const hrefs = [];
+        let n = 0;
+        for (const el of document.querySelectorAll('[class],[id],a[href]')) {
+          if (++n > 12000) break;
+          if (el.id && !seenI.has(el.id)) { seenI.add(el.id); ids.push(el.id); }
+          if (el.classList) for (const c of el.classList) if (!seenC.has(c)) { seenC.add(c); classes.push(c); }
+          if (el.tagName === 'A') { const h = el.getAttribute('href'); if (h && !seenH.has(h) && seenH.size < 3000) { seenH.add(h); hrefs.push(h); } }
+        }
+        if (classes.length || ids.length || hrefs.length) {
+          const css = await ipcRenderer.invoke('adblock:dom', { classes, ids, hrefs });
+          if (css) webFrame.insertCSS(css);
+        }
+      } catch (_) { /* never disturb the page */ } finally { busy = false; }
+    };
+    const later = () => { if (!timer) timer = setTimeout(scan, 400); };
+    addEventListener('DOMContentLoaded', () => {
+      scan();
+      try { new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] }); } catch (_) { /* ignore */ }
+    });
+  } catch (_) { /* ignore */ }
   let sent = '';
   const visible = (el) => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
   const pwFields = (root) => [...root.querySelectorAll('input[type=password]')].filter((e) => visible(e) && e.value);

@@ -24,6 +24,7 @@ object Blocklist {
         "peterlowe" to "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
         "stevenblack" to "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
         "adguard" to "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+        "adaway" to "https://adaway.org/hosts.txt",
         "hagezi" to "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/pro.txt",
     )
 
@@ -81,6 +82,9 @@ object Blocklist {
     /** True when [name] (or a parent name) is on a list and the person has not allowed it. */
     fun isBlocked(name: String): Boolean {
         if (name.isEmpty()) return false
+        val mine = Prefs.custom
+        var q = name
+        while (q.contains('.')) { if (q in mine) return true; q = q.substringAfter('.') }
         val allow = Prefs.allowed
         var p = name
         while (p.contains('.')) {

@@ -86,14 +86,30 @@ class KLiteVpnService : VpnService() {
         }
     }
 
+    /** Which app sent this lookup (Android 10 and newer); empty when it cannot be told. */
+    private fun appOf(q: Dns.Query): String {
+        if (android.os.Build.VERSION.SDK_INT < 29) return ""
+        return try {
+            val cm = getSystemService(android.net.ConnectivityManager::class.java)
+            val uid = cm.getConnectionOwnerUid(
+                17, java.net.InetSocketAddress(InetAddress.getByAddress(q.srcIp), q.srcPort), java.net.InetSocketAddress(InetAddress.getByAddress(q.dstIp), 53),
+            )
+            if (uid < 0) return ""
+            val pm = packageManager
+            val pkg = pm.getPackagesForUid(uid)?.firstOrNull() ?: return ""
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { "" }
+    }
+
     private fun answer(q: Dns.Query, upstream: InetAddress, out: FileOutputStream) {
         try {
+            val app = appOf(q)
             if (q.name.isNotEmpty() && Blocklist.isBlocked(q.name)) {
-                Stats.record(q.name, true)
+                Stats.record(q.name, true, app)
                 write(out, Dns.wrap(q, Dns.blockedAnswer(q)))
                 return
             }
-            Stats.record(q.name, false)
+            Stats.record(q.name, false, app)
             DatagramSocket().use { s ->
                 protect(s) // this lookup must not loop back into the VPN
                 s.soTimeout = 4000

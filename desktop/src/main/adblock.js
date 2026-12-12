@@ -73,6 +73,7 @@ class Adblock {
   async quickStart() {
     try {
       const e = await this.lib_().FiltersEngine.fromPrebuiltAdsAndTracking(this.fetchFn);
+      this.prebuilt = e;
       if (this.sane(e)) { this.engine = e; this.state = 'ready'; if (!this.updated) this.updated = Date.now(); this.changed(); }
     } catch (err) { if (!this.engine) { this.state = 'failed'; this.error = err.message; } }
   }
@@ -103,6 +104,7 @@ class Adblock {
       for (const l of LISTS) { try { text += fs.readFileSync(path.join(this.dir, l.id + '.txt'), 'utf8') + '\n'; } catch (_) { /* skip */ } }
       if (text.length > 1000) {
         const e = await this.build(text);
+        try { const src = this.prebuilt || this.engine; if (src && src.resources) e.resources = src.resources; } catch (_) { /* scriptlets optional */ }
         if (!this.sane(e)) throw new Error('the downloaded rules did not load correctly');
         this.engine = e; this.state = 'ready'; this.error = '';
         if (ok > 0) this.updated = Date.now();
@@ -126,6 +128,21 @@ class Adblock {
       if (r && r.match) { this.matched++; return {}; }
     } catch (_) { /* never break page loads */ }
     return null;
+  }
+  // Page-hiding rules chosen by what the page really contains (class names, ids, links): this is how generic
+  // rules such as "##.ad-banner" or "###sponsored" get applied. Returns CSS or ''.
+  domCosmetics(url, domainOf, d) {
+    if (!this.ready || !d) return '';
+    try {
+      const u = new URL(url); if (!/^https?:$/.test(u.protocol)) return '';
+      const clean = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.length < 300).slice(0, 4000) : []);
+      const r = this.engine.getCosmeticsFilters({
+        url, hostname: u.hostname, domain: domainOf(u.hostname),
+        classes: clean(d.classes), ids: clean(d.ids), hrefs: clean(d.hrefs),
+        getBaseRules: false, getInjectionRules: false, getExtendedRules: false, getRulesFromDOM: true, getRulesFromHostname: false,
+      });
+      return (r && r.styles) || '';
+    } catch (_) { return ''; }
   }
   // { styles, scripts } to put into a page, or null.
   cosmetics(url, domainOf) {

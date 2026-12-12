@@ -379,6 +379,12 @@ function registerIpc() {
       e.returnValue = res;
     } catch (_) { /* leave null */ }
   });
+  ipcMain.handle('adblock:dom', (e, d) => {
+    try {
+      const o = ctxFor(e); if (!o || o.role !== 'tab' || !settings.get('adblock') || !e.senderFrame) return '';
+      return adblock.domCosmetics(e.senderFrame.url, siteOf, d);
+    } catch (_) { return ''; }
+  });
   ipcMain.on('vid:dom', (e, urls) => {
     const o = ctxFor(e); if (!o || o.role !== 'tab' || o.ctx.kind === 'tor' || !Array.isArray(urls)) return;
     const t = o.tab;
@@ -827,6 +833,9 @@ async function smoke() {
     const bl = probe('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'script');
     console.log('SMOKE_ADBLOCK state=' + adblock.state + ' blocked=' + bl + ' doubleclick=' + probe('https://securepubads.g.doubleclick.net/tag/js/gpt.js', 'script') + ' analytics=' + probe('https://www.google-analytics.com/analytics.js', 'script') + ' news=' + probe('https://example.com/index.html', 'script') + (adblock.error ? ' err=' + adblock.error : ''));
     if (!bl) return fail('ad blocker does not block');
+    const css = adblock.domCosmetics('https://example.com/', siteOf, { classes: ['adsbygoogle', 'ad-banner', 'sponsored-ad'], ids: ['ad_banner'], hrefs: [] });
+    console.log('SMOKE_COSMETIC len=' + css.length + ' sample=' + css.slice(0, 80).replace(/\s+/g, ' '));
+    if (!css) return fail('page-hiding rules do not apply');
     console.log('SMOKE_OK');
     profiles.flushAll(); settings.flush();
     await aria.stop(); app.exit(0);
