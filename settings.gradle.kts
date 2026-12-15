@@ -6,3 +6,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "comet"
 include(":app")
+include(":tv")

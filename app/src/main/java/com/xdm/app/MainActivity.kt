@@ -78,6 +78,10 @@ private const val SUPPORT_WHATSAPP = "+254 115710055"
 
 class MainActivity : ComponentActivity() {
     private lateinit var host: BrowserHost
+    private var tvCursor: com.xdm.app.tv.TvCursor? = null
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        (tvCursor?.onKey(event) == true) || super.dispatchKeyEvent(event)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -101,6 +105,7 @@ class MainActivity : ComponentActivity() {
         DownloadHub.init(this, dir)
         DownloadHub.resumeInterrupted()
         host = BrowserHost(this)
+        tvCursor = com.xdm.app.tv.TvCursor(this) { host.tabs.getOrNull(host.currentIndex)?.web }
         if (savedInstanceState == null) host.handleIntent(intent)
         setContent {
             CometTheme(incognito = host.current.incognito) {

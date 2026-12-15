@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths-ignore: ["desktop/**", "klite/**", ".github/workflows/desktop.yml", ".github/workflows/klite.yml"]
+    paths-ignore: ["desktop/**", "klite/**", "tv/**", ".github/workflows/desktop.yml", ".github/workflows/klite.yml", ".github/workflows/tv.yml"]
   pull_request:
   workflow_dispatch:
 
