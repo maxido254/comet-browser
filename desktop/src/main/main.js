@@ -14,7 +14,7 @@ const PRELOAD = path.join(__dirname, 'preload.js');
 const PAGES = new Set(['newtab', 'downloads', 'torrents', 'passwords', 'bookmarks', 'history', 'settings', 'about', 'torwait', 'error']);
 const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'comet', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: 'comet', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 
 if (!SMOKE && !app.requestSingleInstanceLock()) { app.quit(); }
 
@@ -41,6 +41,19 @@ const resBin = () => (app.isPackaged ? path.join(process.resourcesPath, 'bin') :
 const trackersFile = () => (app.isPackaged ? path.join(process.resourcesPath, 'trackers.txt') : path.join(__dirname, '..', '..', 'resources', 'trackers.txt'));
 const getSettings = () => settings.data;
 
+async function askDuplicate({ name, sameUrl }) {
+  const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  const r = await dialog.showMessageBox(w, {
+    type: 'question', buttons: ['Download again (rename)', 'Open the existing file', 'Cancel'], defaultId: 0, cancelId: 2,
+    title: 'Already downloaded', message: sameUrl ? 'You already downloaded this item.' : 'A file with this name is already there.',
+    detail: name + '\n\nDownload it again and Comet will save the new copy with a number added to the name.',
+  });
+  return ['again', 'open', 'cancel'][r.response] || 'cancel';
+}
+const afterAdd = (gid) => {
+  if (gid && String(gid).startsWith('dup:')) { shell.openPath(String(gid).slice(4)); return; }
+  if (gid) { broadcast('toast', 'Download started'); announceDownload(); }
+};
 function uniquePath(dir, name) {
   fs.mkdirSync(dir, { recursive: true });
   const ext = path.extname(name); const base = name.slice(0, name.length - ext.length);
@@ -101,10 +114,10 @@ function setupSession(ses, ctx) {
       const cookies = await ses.cookies.get({ url }).catch(() => []);
       const gid = await aria.addUrl({
         url, referer: info.referer, cookies, userAgent: ses.getUserAgent(),
-        suggested: info.suggested, mime: info.mime, disposition: info.disposition,
+        suggested: info.suggested, mime: info.mime, disposition: info.disposition, ask: askDuplicate,
       });
       return gid;
-    })().then(() => broadcast('toast', 'Download started')).catch((err) => dialog.showErrorBox('Download failed', err.message));
+    })().then(afterAdd).catch((err) => dialog.showErrorBox('Download failed', err.message));
   });
 }
 
@@ -124,6 +137,7 @@ function layout(ctx) {
   const left = ctx.sidebarOpen ? SIDE_W : 0;
   const bottom = ctx.videosOpen ? VID_H : 0;
   if (ctx.sidebar) ctx.sidebar.setBounds({ x: 0, y: top, width: SIDE_W, height: Math.max(0, h - top - bottom) });
+  if (ctx.dlpopOn) dlpopLayout(ctx);
   if (ctx.videos) ctx.videos.setBounds({ x: left, y: Math.max(top, h - bottom), width: Math.max(0, w - left), height: bottom });
   for (const t of ctx.tabs) {
     if (t === ctx.active) t.view.setBounds({ x: left, y: top, width: Math.max(0, w - left), height: Math.max(0, h - top - bottom) });
@@ -201,7 +215,7 @@ function newTab(ctx, input, activate = true) {
   w.on('render-process-gone', () => { tab.title = 'Page crashed'; upd(); });
   // Ad redirects and pop-ups: stay on the page when it tries to send you to an ad address, and only allow a new window right after a click or key press.
   tab.lastInput = 0;
-  w.on('before-input-event', (e, input) => { if (input.type === 'mouseDown' || input.type === 'keyDown') tab.lastInput = Date.now(); });
+  w.on('before-input-event', (e, input) => { if (input.type === 'mouseDown' || input.type === 'keyDown') { tab.lastInput = Date.now(); hideDlPop(ctx); } });
   const adNav = (url) => {
     if (!settings.get('adblock') || !adblock.ready || !/^https?:/i.test(url)) return false;
     const src = tab.url || undefined;
@@ -256,6 +270,28 @@ function toggleSidebar(ctx, on) {
   if (ctx.sidebarOpen && !ctx.sidebar) { ctx.sidebar = uiView(ctx, 'sidebar'); ctx.win.contentView.addChildView(ctx.sidebar); }
   if (ctx.sidebar) ctx.sidebar.setVisible(ctx.sidebarOpen);
   layout(ctx); pushState(ctx);
+}
+function dlpopLayout(ctx, hgt) {
+  if (!ctx.dlpop || !ctx.win || ctx.win.isDestroyed()) return;
+  const [w] = ctx.win.getContentSize(); const W = 360;
+  ctx.dlpopH = hgt || ctx.dlpopH || 120;
+  ctx.dlpop.setBounds({ x: Math.max(0, w - W - 12), y: topHeight(ctx) - 4, width: W, height: ctx.dlpopH });
+}
+function showDlPop(ctx, autoHideMs) {
+  if (ctx.app || !ctx.win || ctx.win.isDestroyed()) return;
+  if (!ctx.dlpop) { ctx.dlpop = uiView(ctx, 'dlpop'); ctx.win.contentView.addChildView(ctx.dlpop); }
+  ctx.dlpop.setVisible(true); ctx.dlpopOn = true; dlpopLayout(ctx);
+  ctx.win.contentView.addChildView(ctx.dlpop); // keep it on top
+  clearTimeout(ctx.dlpopTimer);
+  if (autoHideMs) ctx.dlpopTimer = setTimeout(() => hideDlPop(ctx), autoHideMs);
+}
+function hideDlPop(ctx) {
+  clearTimeout(ctx.dlpopTimer);
+  if (ctx.dlpop && ctx.dlpopOn) { ctx.dlpop.setVisible(false); ctx.dlpopOn = false; }
+}
+function announceDownload() {
+  const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]; if (!w) return;
+  const ctx = ctxs.get(w.id); if (ctx) showDlPop(ctx, 5000);
 }
 function toggleVideos(ctx, on) {
   if (ctx.app) return;
@@ -525,7 +561,9 @@ function registerIpc() {
     if (/^magnet:\?/i.test(t)) return aria.addMagnet(t);
     const r = resolveInput(t, 'duckduckgo');
     const cookies = await ctx.ses.cookies.get({ url: r.url }).catch(() => []);
-    return aria.addUrl({ url: r.url, cookies, userAgent: ctx.ses.getUserAgent() });
+    const gid = await aria.addUrl({ url: r.url, cookies, userAgent: ctx.ses.getUserAgent(), ask: askDuplicate });
+    if (gid && !String(gid).startsWith('dup:')) announceDownload(); else afterAdd(gid);
+    return gid;
   });
   handle('dl:torrentFile', async (ctx) => {
     const r = await dialog.showOpenDialog(ctx.win, { filters: [{ name: 'Torrent', extensions: ['torrent'] }], properties: ['openFile'] });
@@ -537,6 +575,21 @@ function registerIpc() {
   handle('dl:pause', (c, e, g) => (isHls(g) ? hls.pause(g) : aria.pause(g))); handle('dl:resume', (c, e, g) => (isHls(g) ? hls.resume(g) : aria.resume(g)));
   handle('dl:pauseAll', () => { hls.list().forEach((i) => hls.pause(i.gid)); return aria.pauseAll(); }); handle('dl:resumeAll', () => { hls.list().forEach((i) => hls.resume(i.gid)); return aria.resumeAll(); });
   handle('dl:remove', (c, e, g, del) => (isHls(g) ? hls.remove(g) : aria.remove(g, !!del))); handle('dl:clear', () => { hls.clearFinished(); return aria.clearFinished(); });
+  handle('dl:delete', async (c, e, g) => {
+    const it = allItems().find((i) => i.gid === g); const file = it && it.path;
+    if (isHls(g)) hls.remove(g); else await aria.remove(g, false);
+    if (file) {
+      for (const f of [file, file + '.aria2']) {
+        if (!fs.existsSync(f)) continue;
+        try { await shell.trashItem(f); } catch (_) { try { fs.rmSync(f, { recursive: true, force: true }); } catch (__) { /* locked */ } }
+      }
+    }
+    return !file || !fs.existsSync(file);
+  });
+  handle('dlpop:toggle', (ctx) => { if (ctx.dlpopOn) hideDlPop(ctx); else showDlPop(ctx); });
+  handle('dlpop:hide', (ctx) => hideDlPop(ctx));
+  handle('dlpop:size', (ctx, e, hgt) => { if (Number.isFinite(hgt)) dlpopLayout(ctx, Math.max(90, Math.min(380, hgt))); });
+  handle('dlpop:all', (ctx) => { hideDlPop(ctx); newTab(ctx, 'comet://downloads'); });
   const findItem = (g) => allItems().find((i) => i.gid === g);
   handle('dl:open', (c, e, g) => { const it = findItem(g); if (it && it.path && it.status === 'complete') shell.openPath(it.path); });
   handle('dl:show', (c, e, g) => { const it = findItem(g); if (it && it.path) shell.showItemInFolder(it.path); });
@@ -548,7 +601,8 @@ function registerIpc() {
     if (v.hls) return hls.add({ url, name: v.label, headers: await streamHeaders(ctx.ses, url, ctx.active.url) });
     const cookies = await ctx.ses.cookies.get({ url }).catch(() => []);
     if (ctx.kind === 'tor' || !aria.available()) return ctx.active.view.webContents.downloadURL(url);
-    return aria.addUrl({ url, referer: ctx.active.url, cookies, userAgent: ctx.ses.getUserAgent() });
+    const gid = await aria.addUrl({ url, referer: ctx.active.url, cookies, userAgent: ctx.ses.getUserAgent(), ask: askDuplicate });
+    afterAdd(gid); return gid;
   });
   handle('tor:state', () => ({ ...tor.state, available: tor.available() }));
   // menus
@@ -760,7 +814,7 @@ async function installApp(ctx) {
   if (ask.response !== 0) return;
   saveIconFiles(a, await siteIcon(ctx.ses, meta, start));
   const old = appsStore.get('apps').find((x) => x.id === a.id); if (old) removeApp(a.id, true);
-  a.links = makeShortcuts(a, a.icon);
+  a.links = makeShortcuts(a, a.icon); registerApp(a);
   appsStore.set('apps', appsStore.get('apps').concat([a])); appsStore.flush(); pushState(ctx);
   const done = await dialog.showMessageBox(ctx.win, { type: 'info', buttons: ['Open it', 'Done'], defaultId: 0, message: `${a.name} is installed`, detail: a.links.length ? 'Look for it on your desktop and in the Start menu.' : 'Open it any time from Comet: Settings > Apps.' });
   if (done.response === 0) openApp(a.id);
@@ -773,7 +827,7 @@ async function refreshAppIcon(ctx) {
   let meta = {}; try { meta = await tab.view.webContents.executeJavaScript(META_JS); } catch (_) { /* defaults */ }
   const img = await siteIcon(ctx.ses, meta, a.url);
   for (const f of (a.links || [])) { try { fs.rmSync(f, { force: true }); } catch (_) { /* ignore */ } }
-  saveIconFiles(a, img); a.links = makeShortcuts(a, a.icon);
+  saveIconFiles(a, img); a.links = makeShortcuts(a, a.icon); registerApp(a);
   appsStore.set('apps', appsStore.get('apps').map((x) => (x.id === a.id ? a : x))); appsStore.flush();
   try { ctx.win.setIcon(nativeImage.createFromPath(a.icon)); } catch (_) { /* optional */ }
   try { ctx.win.setAppDetails({ appId: 'com.maxido.comet.app.' + a.id, appIconPath: a.ico || undefined, appIconIndex: 0, relaunchCommand: `"${launchExe()}" --app=${a.id}`, relaunchDisplayName: a.name }); } catch (_) { /* optional */ }
@@ -789,11 +843,28 @@ async function uninstallApp(win, id) {
   await removeApp(id, false, r.checkboxChecked);
 }
 
+// Windows "Installed apps": every web app gets its own entry (name, icon, Uninstall), like Brave's.
+const uninstallArg = (argv) => { const a = (argv || []).find((x) => /^--uninstall-app=[a-z0-9]+$/.test(x)); return a ? a.slice(16) : ''; };
+function regKey(id) { return 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CometApp_' + id; }
+function registerApp(a) {
+  if (process.platform !== 'win32') return;
+  const exe = launchExe(); const key = regKey(a.id);
+  const add = (n, v, t) => { try { require('child_process').execFileSync('reg', ['add', key, '/v', n, '/t', t || 'REG_SZ', '/d', String(v), '/f'], { windowsHide: true, stdio: 'ignore' }); } catch (_) { /* best effort */ } };
+  add('DisplayName', a.name); add('Publisher', 'Maxido Studios and Inc'); add('DisplayIcon', a.ico || exe);
+  add('UninstallString', `"${exe}" --uninstall-app=${a.id}`); add('NoModify', 1, 'REG_DWORD'); add('NoRepair', 1, 'REG_DWORD');
+  add('InstallDate', new Date().toISOString().slice(0, 10).replace(/-/g, ''));
+}
+function unregisterApp(id) {
+  if (process.platform !== 'win32') return;
+  try { require('child_process').execFileSync('reg', ['delete', regKey(id), '/f'], { windowsHide: true, stdio: 'ignore' }); } catch (_) { /* not there */ }
+}
+async function silentUninstall(id) { if (appsStore.get('apps').some((x) => x.id === id)) await removeApp(id, false, true); else unregisterApp(id); }
+
 async function removeApp(id, keepOpen, wipeData) {
   const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return;
   for (const f of (a.links || []).concat([a.icon, a.ico])) { try { if (f) fs.rmSync(f, { force: true }); } catch (_) { /* ignore */ } }
   appsStore.set('apps', appsStore.get('apps').filter((x) => x.id !== id)); appsStore.flush();
-  iconCache.delete(a.icon);
+  iconCache.delete(a.icon); unregisterApp(id);
   if (wipeData) {
     try {
       const pid = profiles.get(a.profileId) ? a.profileId : null;
@@ -901,10 +972,12 @@ app.whenReady().then(async () => {
   const splash = SMOKE ? null : showSplash();
   const started = Date.now();
   const launchId = webapps.appIdArg(process.argv);
+  const gone = uninstallArg(process.argv);
+  if (gone && !SMOKE) { silentUninstall(gone).finally(() => { if (splash) splash.destroy(); setTimeout(() => app.quit(), 300); }); return; }
   const open = () => { if (!(launchId && openApp(launchId))) createWindow('normal'); if (splash) setTimeout(() => splash.destroy(), 400); };
   if (SMOKE) return smoke();
   setTimeout(open, launchId ? 0 : Math.max(0, 1600 - (Date.now() - started)));
-  app.on('second-instance', (_e, argv) => { const id = webapps.appIdArg(argv); if (id && openApp(id)) return; const w = BrowserWindow.getAllWindows().find((x) => ctxs.has(x.id) && !ctxs.get(x.id).app); if (!w) { createWindow('normal'); return; } if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+  app.on('second-instance', (_e, argv) => { const gid = uninstallArg(argv); if (gid) { silentUninstall(gid); return; } const id = webapps.appIdArg(argv); if (id && openApp(id)) return; const w = BrowserWindow.getAllWindows().find((x) => ctxs.has(x.id) && !ctxs.get(x.id).app); if (!w) { createWindow('normal'); return; } if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
   app.on('activate', () => { if (![...ctxs.values()].some((c) => !c.app)) createWindow('normal'); });
 });
 

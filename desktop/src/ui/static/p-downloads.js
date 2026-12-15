@@ -14,7 +14,11 @@ function draw() {
     if (it.status === 'active' || it.status === 'waiting') acts.push(h('button', { class: 'btn ghost sm', onclick: () => C.invoke('dl:pause', it.gid) }, 'Pause'));
     if (it.status === 'paused') acts.push(h('button', { class: 'btn sm', onclick: () => C.invoke('dl:resume', it.gid) }, 'Resume'));
     if (done) acts.push(h('button', { class: 'btn sm', onclick: () => C.invoke('dl:open', it.gid) }, 'Open'), h('button', { class: 'btn ghost sm', onclick: () => C.invoke('dl:show', it.gid) }, 'Show'));
-    acts.push(h('button', { class: 'btn danger sm', onclick: () => C.invoke('dl:remove', it.gid, false) }, 'Remove'));
+    acts.push(h('button', { class: 'btn ghost sm', title: 'Remove from this list, keep the file', onclick: () => C.invoke('dl:remove', it.gid, false) }, 'Remove'));
+    acts.push(h('button', { class: 'btn danger sm', title: 'Delete the file from your computer', onclick: async () => {
+      if (!confirm('Delete "' + it.name + '" from your computer? It goes to the Recycle Bin.')) return;
+      const ok = await C.invoke('dl:delete', it.gid); toast(ok ? 'File deleted' : 'Could not delete the file');
+    } }, 'Delete file'));
     box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'nm ell', title: it.name }, it.name), h('div', { class: 'small dim' }, it.error ? it.error : label(it) + (meta ? ' · ' + meta : ''))), h('div', { class: 'row' }, acts)),
       done || it.error ? null : h('div', { class: 'bar' }, h('i', { style: 'width:' + pct + '%' }))));
   }

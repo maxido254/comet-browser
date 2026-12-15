@@ -111,7 +111,7 @@ class Aria extends EventEmitter {
     return out;
   }
   // cookies: [{name,value,domain,path,secure,expirationDate}] already limited to this link by the browser's cookie jar.
-  async addUrl({ url, referer, cookies, userAgent, suggested, mime, disposition }) {
+  async addUrl({ url, referer, cookies, userAgent, suggested, mime, disposition, ask }) {
     await this.start();
     if (!/^https?:\/\//i.test(url)) throw new Error('Only http and https links can be downloaded.');
     const headers = {};
@@ -120,7 +120,20 @@ class Aria extends EventEmitter {
     const cookieHeader = (cookies || []).map((c) => c.name + '=' + c.value).join('; ');
     const info = await this.probe(url, headers, cookieHeader);
     const name = ft.resolveName({ suggested, url, mime: info.mime || mime, disposition: info.disposition || disposition, head: info.head });
-    const opts = { dir: this.dir(), out: name };
+    let out = name;
+    const dir = this.dir();
+    const sameUrl = [...this.items.values()].some((it) => (this.meta.get(it.gid) || {}).url === url && it.status !== 'error' && it.status !== 'removed');
+    const exists = fs.existsSync(path.join(dir, name)) || [...this.items.values()].some((it) => it.name === name && it.status !== 'error');
+    if (sameUrl || exists) {
+      const choice = ask ? await ask({ name, sameUrl, path: path.join(dir, name) }) : 'again';
+      if (choice === 'cancel') return null;
+      if (choice === 'open') return 'dup:' + path.join(dir, name);
+      const ext = path.extname(name); const base = name.slice(0, name.length - ext.length); let i = 1;
+      const taken = (n) => fs.existsSync(path.join(dir, n)) || [...this.items.values()].some((it) => it.name === n);
+      while (taken(`${base} (${i})${ext}`)) i++;
+      out = `${base} (${i})${ext}`;
+    }
+    const opts = { dir, out };
     if (referer) opts.referer = referer;
     if (userAgent) opts['user-agent'] = userAgent;
     let cfile = null;
@@ -134,7 +147,7 @@ class Aria extends EventEmitter {
       opts['load-cookies'] = cfile;
     }
     const gid = await this.rpc('aria2.addUri', [[url], opts]);
-    this.meta.set(gid, { name, kind: 'http', cookieFile: cfile });
+    this.meta.set(gid, { name: out, kind: 'http', cookieFile: cfile, url });
     return gid;
   }
   async addMagnet(uri) {

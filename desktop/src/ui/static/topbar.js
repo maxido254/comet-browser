@@ -9,7 +9,13 @@ $('#rel').onclick = () => C.invoke(S && S.loading ? 'nav:stop' : 'nav:reload');
 $('#inst').onclick = () => C.invoke('app:install'); $('#star').onclick = () => C.invoke('bm:toggle'); $('#share').onclick = () => C.invoke('nav:copy');
 $('#shield').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:shield', r.left, r.bottom); };
 $('#vid').onclick = () => C.invoke('vid:toggle'); $('#bk').onclick = () => C.invoke('sidebar:toggle');
-$('#dl').onclick = () => C.invoke('tab:new', 'comet://downloads');
+$('#dl').onclick = () => C.invoke('dlpop:toggle');
+C.on('downloads', (l) => {
+  const n = l.filter((i) => i.kind !== 'torrent' && (i.status === 'active' || i.status === 'waiting')).length; const b = $('#dl');
+  const old = b.querySelector('.badge'); if (old) old.remove();
+  if (n) b.append(h('span', { class: 'badge' }, String(n)));
+});
+C.invoke('dl:list').then((l) => { const n = l.filter((i) => i.kind !== 'torrent' && (i.status === 'active' || i.status === 'waiting')).length; if (n) $('#dl').append(h('span', { class: 'badge' }, String(n))); });
 $('#more').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:more', r.left, r.bottom); };
 $('#prof').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:profiles', r.left, r.bottom); };
 urlEl.addEventListener('focus', () => { editing = true; urlEl.select(); });
