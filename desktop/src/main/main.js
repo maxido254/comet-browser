@@ -81,10 +81,11 @@ function serveComet(ses) {
 
 const asked = new Map();
 const preparedSessions = new WeakSet();
+const seenSessions = new Set();
 function setupSession(ses, ctx) {
   // Windows of one profile share a session: set it up once, but keep pointing its prompts at the newest window.
   if (preparedSessions.has(ses)) { ses.__cometCtx = ctx; return; }
-  preparedSessions.add(ses); ses.__cometCtx = ctx;
+  preparedSessions.add(ses); ses.__cometCtx = ctx; if (ctx.kind === 'normal') seenSessions.add(ses);
   serveComet(ses);
   hooks.attach(ses);
   const ua = ses.__cometCtx.kind === 'tor' ? CHROME_UA : ses.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ comet-browser\/\S+/i, '').replace(/ Comet\/\S+/i, '');
@@ -196,7 +197,8 @@ function newTab(ctx, input, activate = true) {
   const w = wc.webContents;
   owners.set(w.id, { ctx, role: 'tab', tab });
   wc.setBackgroundColor('#070A11');
-  if (ctx.kind === 'tor') w.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  // WebRTC must not reveal the real local/VPN-bypassing address.
+  w.setWebRTCIPHandlingPolicy(ctx.kind === 'tor' ? 'disable_non_proxied_udp' : 'default_public_interface_only');
   ctx.tabs.push(tab);
   ctx.win.contentView.addChildView(wc);
   const upd = () => pushState(ctx);
@@ -212,7 +214,12 @@ function newTab(ctx, input, activate = true) {
     const up = tab.upgraded && tab.upgraded.up === url ? tab.upgraded.orig : '';
     w.loadURL(`comet://error?code=${code}&desc=${encodeURIComponent(desc)}&url=${encodeURIComponent(url)}` + (up ? `&http=${encodeURIComponent(up)}` : ''));
   });
-  w.on('render-process-gone', () => { tab.title = 'Page crashed'; upd(); });
+  w.on('render-process-gone', (_e, d) => {
+    // Reload a crashed or killed page once; if it keeps crashing, leave it showing the crash note instead of looping.
+    const now = Date.now();
+    if (d && d.reason !== 'clean-exit' && !(tab.lastCrash && now - tab.lastCrash < 15000)) { tab.lastCrash = now; try { w.reload(); return; } catch (_) { /* fall through */ } }
+    tab.title = 'Page crashed'; upd();
+  });
   // Ad redirects and pop-ups: stay on the page when it tries to send you to an ad address, and only allow a new window right after a click or key press.
   tab.lastInput = 0;
   w.on('before-input-event', (e, input) => { if (input.type === 'mouseDown' || input.type === 'keyDown') { tab.lastInput = Date.now(); hideDlPop(ctx); } });
@@ -346,7 +353,19 @@ function createWindow(kind, profileId, appDef) {
     title: appDef ? appDef.name : 'Comet', icon: appDef && appDef.icon ? appDef.icon : path.join(__dirname, '..', '..', 'build', 'icon.png'), autoHideMenuBar: true,
   };
   if (process.platform === 'win32') Object.assign(opts, { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0c1220', symbolColor: '#cfe9ff', height: appDef ? APP_H : TAB_H } });
+  if (!appDef) { // remember where the window was, like most browsers do
+    const st = settings.get('windowState');
+    if (st && Number.isFinite(st.width) && Number.isFinite(st.height)) {
+      const vis = Number.isFinite(st.x) && Number.isFinite(st.y) && screen.getAllDisplays().some((d) => { const b = d.workArea; return st.x >= b.x - 20 && st.y >= b.y - 20 && st.x < b.x + b.width - 100 && st.y < b.y + b.height - 100; });
+      Object.assign(opts, { width: Math.max(640, st.width), height: Math.max(420, st.height) }); if (vis) Object.assign(opts, { x: st.x, y: st.y });
+    }
+  }
   ctx.win = new BrowserWindow(opts);
+  if (!appDef && kind === 'normal' && (settings.get('windowState') || {}).max) ctx.win.maximize();
+  if (!appDef) {
+    const saveState = () => { if (ctx.win.isDestroyed() || ctx.win.isMinimized() || ctx.win.isFullScreen()) return; clearTimeout(ctx.stT); ctx.stT = setTimeout(() => { if (ctx.win.isDestroyed()) return; const max = ctx.win.isMaximized(); const b = max ? ((settings.get('windowState') || {})) : ctx.win.getBounds(); settings.set('windowState', { x: b.x, y: b.y, width: b.width, height: b.height, max }); }, 600); };
+    ctx.win.on('resize', saveState); ctx.win.on('move', saveState); ctx.win.on('maximize', saveState); ctx.win.on('unmaximize', saveState);
+  }
   ctx.win.setMenuBarVisibility(false);
   ctxs.set(ctx.win.id, ctx);
   if (appDef) { // an installed site: one page filling the window, no tabs or address bar
@@ -475,7 +494,7 @@ function registerIpc() {
   handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
   handle('settings:set', (ctx, e, patch) => {
     const bool = (v) => typeof v === 'boolean';
-    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, accent: (v) => ACCENTS[v], wallpaper: (v) => ['none', 'stars', 'aurora', 'nebula', 'file'].includes(v), connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
+    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, clearOnExit: bool, accent: (v) => ACCENTS[v], wallpaper: (v) => ['none', 'stars', 'aurora', 'nebula', 'file'].includes(v), connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
       simultaneous: (v) => Number.isInteger(v) && v >= 1 && v <= 10 };
     for (const [k, v] of Object.entries(patch || {})) if (ok[k] && ok[k](v)) settings.data[k] = v;
     settings.save(); aria.applySettings(); broadcast('theme', ACCENTS[settings.get('accent')]); for (const c of ctxs.values()) pushState(c); return settings.data;
@@ -932,7 +951,7 @@ if (SMOKE) app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const root = app.getPath('userData');
   settings = new JsonStore(path.join(root, 'settings.json'), {
-    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: false, accent: 'space', wallpaper: 'stars', wallpaperFile: '', wallpaperStamp: 0, connections: 16, simultaneous: 5, uploadLimit: '0',
+    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: true, clearOnExit: false, accent: 'space', wallpaper: 'stars', wallpaperFile: '', wallpaperStamp: 0, connections: 16, simultaneous: 5, uploadLimit: '0',
     folder: path.join(app.getPath('downloads'), 'Comet Downloads'),
   });
   fs.mkdirSync(settings.get('folder'), { recursive: true });
@@ -1021,4 +1040,12 @@ async function smoke() {
 }
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { try { profiles.flushAll(); settings.flush(); } catch (_) { /* ignore */ } try { tor.stop(); } catch (_) { /* ignore */ } if (aria) aria.stop().catch(() => {}); });
+let wiped = false;
+app.on('before-quit', (e) => {
+  if (!wiped && settings.get('clearOnExit')) {
+    e.preventDefault(); wiped = true;
+    const list = seenSessions;
+    Promise.race([Promise.all([...list].map((s) => Promise.all([s.clearStorageData(), s.clearCache(), s.clearAuthCache()]).catch(() => {}))), new Promise((r) => setTimeout(r, 4000))]).finally(() => app.quit());
+    return;
+  }
+ try { profiles.flushAll(); settings.flush(); } catch (_) { /* ignore */ } try { tor.stop(); } catch (_) { /* ignore */ } if (aria) aria.stop().catch(() => {}); });

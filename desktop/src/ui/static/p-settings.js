@@ -75,7 +75,8 @@ async function draw() {
   pv.append(sw('httpsFirst', 'Use secure connections first', 'Opens http:// sites over https:// when they support it.'),
     sw('stripTracking', 'Remove tracking from links', 'Strips things like utm_ and fbclid from addresses.'),
     sw('gpc', 'Ask sites not to track or sell my data', 'Sends the Global Privacy Control and Do Not Track signals.'),
-    sw('blockThirdPartyCookies', 'Block third-party cookies', 'Stops ad networks following you across sites. Some sign-in buttons on other sites may stop working.'));
+    sw('blockThirdPartyCookies', 'Block third-party cookies', 'Stops ad networks following you across sites. Some sign-in buttons on other sites may stop working.'),
+    sw('clearOnExit', 'Clear cookies and site data when Comet closes', 'Like a fresh start each time. You will be signed out of sites, including installed web apps. Saved passwords and downloads are kept.'));
   pv.append(line('Tor window', info.torAvailable ? 'Sends the window’s traffic through the Tor network.' : 'The Tor program is not included in this build.', h('button', { class: 'btn ghost sm', disabled: !info.torAvailable, onclick: () => C.invoke('win:new', 'tor') }, 'Open')));
   root.append(pv);
   const exts = await C.invoke('ext:list').catch(() => null);

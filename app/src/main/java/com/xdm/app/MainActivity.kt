@@ -674,6 +674,11 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
             }
         }
         item {
+            SettingSwitch("Clear cookies, site data and history when Comet closes", null, Settings.clearOnExit) {
+                Settings.clearOnExit = it; Settings.save()
+            }
+        }
+        item {
             SettingSwitch("Block third-party cookies", null, Settings.blockThirdParty) {
                 Settings.blockThirdParty = it; Settings.save(); host.applyPrivacyToAll()
             }

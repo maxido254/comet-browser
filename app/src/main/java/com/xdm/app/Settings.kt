@@ -34,6 +34,7 @@ object Settings {
     var stripTracking by mutableStateOf(true)
     var gpc by mutableStateOf(true)
     var blockThirdParty by mutableStateOf(true)
+    var clearOnExit by mutableStateOf(false)
     var accent by mutableStateOf("space")
     var wallpaper by mutableStateOf("stars") // none, stars, aurora, nebula or file
     var wallpaperUri by mutableStateOf("")
@@ -71,6 +72,7 @@ object Settings {
         stripTracking = prefs.getBoolean("stripTracking", true)
         gpc = prefs.getBoolean("gpc", true)
         blockThirdParty = prefs.getBoolean("blockThirdParty", true)
+        clearOnExit = prefs.getBoolean("clearOnExit", false)
         accent = prefs.getString("accent", "space") ?: "space"
         wallpaper = prefs.getString("wallpaper", "stars") ?: "stars"
         wallpaperUri = prefs.getString("wallpaperUri", "") ?: ""
@@ -103,6 +105,7 @@ object Settings {
             .putBoolean("stripTracking", stripTracking)
             .putBoolean("gpc", gpc)
             .putBoolean("blockThirdParty", blockThirdParty)
+            .putBoolean("clearOnExit", clearOnExit)
             .putString("accent", accent)
             .putString("wallpaper", wallpaper)
             .putString("wallpaperUri", wallpaperUri)

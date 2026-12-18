@@ -79,7 +79,32 @@ class BrowserHost(val activity: ComponentActivity) {
         if (tabs.isEmpty()) newTab() else if (currentIndex > tabs.lastIndex) currentIndex = tabs.lastIndex
     }
 
+    /** A tab's renderer died. Put a fresh tab in its place and load the same page. */
+    fun recover(dead: BrowserTab) {
+        val i = tabs.indexOf(dead)
+        if (i < 0) return
+        val address = dead.url
+        val fresh = BrowserTab(activity, this, dead.incognito)
+        tabs[i] = fresh
+        dead.destroy()
+        if (address.startsWith("http")) fresh.load(address) else fresh.showStart()
+        Toast.makeText(activity, "A page stopped working and was reloaded.", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Removes cookies, site storage, cache and history. Used by "Clear data when Comet closes". */
+    private fun wipeBrowsingData() {
+        try {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            android.webkit.CookieManager.getInstance().flush()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            tabs.firstOrNull()?.web?.clearCache(true)
+            Library.clearHistory()
+        } catch (_: Exception) {
+        }
+    }
+
     fun destroyAll() {
+        if (Settings.clearOnExit) wipeBrowsingData()
         tabs.forEach { it.destroy() }
         deleteIncognitoProfile()
     }

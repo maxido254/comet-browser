@@ -143,7 +143,7 @@ class BrowserTab(
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             safeBrowsingEnabled = true
             allowFileAccess = false
             allowContentAccess = false
@@ -186,6 +186,12 @@ class BrowserTab(
         }
 
         web.webViewClient = object : WebViewClient() {
+            // If the page's renderer crashes or is killed for memory, replace the tab instead of letting the whole app die.
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                host.recover(this@BrowserTab)
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 if (Settings.stripTracking && request.isForMainFrame &&
