@@ -98,7 +98,7 @@ class BrowserHost(val activity: ComponentActivity) {
             android.webkit.CookieManager.getInstance().flush()
             android.webkit.WebStorage.getInstance().deleteAllData()
             tabs.firstOrNull()?.web?.clearCache(true)
-            Library.clearHistory()
+            com.xdm.app.Library.clearHistory()
         } catch (_: Exception) {
         }
     }
