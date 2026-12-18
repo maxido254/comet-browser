@@ -915,7 +915,11 @@ private fun DownloadRow(item: DownloadHub.Item) {
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { DownloadHub.remove(item.id) }) { Text("Remove") }
+                TextButton(onClick = {
+                    // Delete takes the saved file off the phone too, not just the list entry.
+                    item.savedUri?.let { u -> try { ctx.contentResolver.delete(android.net.Uri.parse(u), null, null) } catch (_: Exception) { } }
+                    DownloadHub.remove(item.id)
+                }) { Text("Delete") }
             }
             item.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

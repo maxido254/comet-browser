@@ -1,6 +1,6 @@
 'use strict';
 const {
-  app, BrowserWindow, WebContentsView, Menu, session, protocol, ipcMain, dialog, shell, safeStorage, net, clipboard, screen, webContents, nativeImage,
+  app, BrowserWindow, WebContentsView, Menu, session, protocol, ipcMain, dialog, shell, safeStorage, net, clipboard, screen, webContents, nativeImage, Notification,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -52,7 +52,10 @@ async function askDuplicate({ name, sameUrl }) {
 }
 const afterAdd = (gid) => {
   if (gid && String(gid).startsWith('dup:')) { shell.openPath(String(gid).slice(4)); return; }
-  if (gid) { broadcast('toast', 'Download started'); announceDownload(); }
+  if (gid) {
+    broadcast('toast', 'Download started'); announceDownload();
+    try { const it = allItems().find((i) => i.gid === gid); new Notification({ title: 'Download started', body: it ? it.name : 'Comet is downloading a file', silent: true }).show(); } catch (_) { /* optional */ }
+  }
 };
 function uniquePath(dir, name) {
   fs.mkdirSync(dir, { recursive: true });
