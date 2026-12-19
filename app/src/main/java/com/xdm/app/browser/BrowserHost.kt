@@ -46,7 +46,33 @@ class BrowserHost(val activity: ComponentActivity) {
     init {
         // An incognito profile left over from a crash or a force-stop must not survive.
         deleteIncognitoProfile()
-        newTab()
+        if (!restoreSession()) newTab()
+    }
+
+    private val sessionPrefs get() = activity.getSharedPreferences("comet_session", android.content.Context.MODE_PRIVATE)
+
+    /** Remembers the open tabs so the next start picks up where the person left off. */
+    fun saveSession() {
+        val open = tabs.filter { !it.incognito && it.url.startsWith("http") }
+        val arr = org.json.JSONArray()
+        open.forEach { arr.put(it.url) }
+        val cur = tabs.getOrNull(currentIndex)
+        sessionPrefs.edit()
+            .putString("tabs", if (Settings.clearOnExit) "[]" else arr.toString())
+            .putInt("index", open.indexOf(cur).coerceAtLeast(0))
+            .apply()
+    }
+
+    private fun restoreSession(): Boolean {
+        return try {
+            val arr = org.json.JSONArray(sessionPrefs.getString("tabs", "[]") ?: "[]")
+            if (arr.length() == 0 || Settings.clearOnExit) return false
+            for (i in 0 until minOf(arr.length(), 12)) newTab(arr.getString(i))
+            currentIndex = sessionPrefs.getInt("index", 0).coerceIn(0, tabs.lastIndex)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun nextTabId() = counter++

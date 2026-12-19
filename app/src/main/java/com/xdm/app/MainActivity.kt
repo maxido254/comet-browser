@@ -123,6 +123,11 @@ class MainActivity : ComponentActivity() {
         host.handleIntent(intent)
     }
 
+    override fun onStop() {
+        host.saveSession()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         host.destroyAll()
         super.onDestroy()

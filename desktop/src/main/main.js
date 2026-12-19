@@ -8,6 +8,23 @@ const os = require('os');
 const { pathToFileURL } = require('url');
 
 const SMOKE = process.argv.includes('--smoke');
+// A web app runs as its own program with its own data folder, so it never shares a window, a lock or a crash with the browser.
+const APP_ID = require('./webapps').appIdArg(process.argv);
+const BASE_DATA = app.getPath('userData');
+if (APP_ID && !SMOKE) {
+  const own = path.join(BASE_DATA, 'AppRuns', APP_ID);
+  fs.mkdirSync(own, { recursive: true });
+  // start from the browser's current settings and ad-blocking lists
+  for (const n of ['settings.json', 'adblock-engine.bin', 'adhosts.txt', 'filters']) {
+    try { const src = path.join(BASE_DATA, n); const dst = path.join(own, n); if (fs.existsSync(src) && (!fs.existsSync(dst) || fs.statSync(src).mtimeMs > fs.statSync(dst).mtimeMs)) fs.cpSync(src, dst, { recursive: true, force: true }); } catch (_) { /* optional */ }
+  }
+  app.setPath('userData', own);
+}
+const spawnSelf = (args) => {
+  const a = app.isPackaged ? args : [path.join(__dirname, '..', '..'), ...args];
+  try { require('child_process').spawn(process.execPath, a, { detached: true, stdio: 'ignore', windowsHide: false }).unref(); return true; } catch (_) { return false; }
+};
+const urlArg = (argv) => (argv || []).slice(1).find((x) => /^https?:\/\//i.test(x)) || '';
 const VERSION = require('../../package.json').cometVersion || app.getVersion();
 const UI = path.join(__dirname, '..', 'ui');
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -165,8 +182,18 @@ function profileInfo(ctx) {
 function libOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).lib : null; }
 function vaultOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).vault : null; }
 
+let sessionRestored = false;
+function saveSession(ctx) {
+  if (ctx.kind !== 'normal' || ctx.app || ctx.closing || !ctx.tabs.length) return;
+  clearTimeout(ctx.sesT);
+  ctx.sesT = setTimeout(() => {
+    if (ctx.closing || !ctx.win || ctx.win.isDestroyed()) return;
+    settings.set('session', { profileId: ctx.profileId, urls: ctx.tabs.map((t) => t.url || 'comet://newtab'), active: Math.max(0, ctx.tabs.indexOf(ctx.active)) });
+  }, 800);
+}
 function pushState(ctx) {
   if (!ctx.win || ctx.win.isDestroyed() || !ctx.topbar) return;
+  saveSession(ctx);
   const a = ctx.active; const lib = libOf(ctx);
   const url = a ? a.url : '';
   const state = {
@@ -387,6 +414,7 @@ function createWindow(kind, profileId, appDef) {
   ctx.topbar = uiView(ctx, 'topbar');
   ctx.win.contentView.addChildView(ctx.topbar);
   ctx.win.on('resize', () => layout(ctx));
+  ctx.win.on('close', () => { ctx.closing = true; });
   ctx.win.on('closed', () => {
     ctxs.delete(ctx.win.id);
     for (const t of ctx.tabs) { try { t.view.webContents.close(); } catch (_) { /* gone */ } }
@@ -397,7 +425,11 @@ function createWindow(kind, profileId, appDef) {
   ctx.topbar.webContents.once('did-finish-load', () => {
     layout(ctx);
     if (kind === 'tor') startTorFor(ctx);
-    newTab(ctx, 'comet://newtab');
+    const sv = settings.get('session');
+    const back = !sessionRestored && kind === 'normal' && settings.get('restoreTabs') && sv && sv.profileId === ctx.profileId && Array.isArray(sv.urls) ? sv.urls.filter((u) => typeof u === 'string' && /^(https?:|comet:)/i.test(u)).slice(0, 40) : [];
+    if (kind === 'normal') sessionRestored = true;
+    if (back.length) { back.forEach((u, i) => newTab(ctx, u, false)); const t = ctx.tabs[Math.min(Math.max(0, sv.active | 0), ctx.tabs.length - 1)]; if (t) activateTab(ctx, t); }
+    else newTab(ctx, 'comet://newtab');
     ctx.win.show();
   });
   return ctx;
@@ -497,7 +529,7 @@ function registerIpc() {
   handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
   handle('settings:set', (ctx, e, patch) => {
     const bool = (v) => typeof v === 'boolean';
-    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, clearOnExit: bool, accent: (v) => ACCENTS[v], wallpaper: (v) => ['none', 'stars', 'aurora', 'nebula', 'file'].includes(v), connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
+    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, clearOnExit: bool, restoreTabs: bool, accent: (v) => ACCENTS[v], wallpaper: (v) => ['none', 'stars', 'aurora', 'nebula', 'file'].includes(v), connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
       simultaneous: (v) => Number.isInteger(v) && v >= 1 && v <= 10 };
     for (const [k, v] of Object.entries(patch || {})) if (ok[k] && ok[k](v)) settings.data[k] = v;
     settings.save(); aria.applySettings(); broadcast('theme', ACCENTS[settings.get('accent')]); for (const c of ctxs.values()) pushState(c); return settings.data;
@@ -697,7 +729,7 @@ function registerIpc() {
       { label: 'Update app icon', click: () => refreshAppIcon(ctx) },
       { label: 'Reload', accelerator: 'F5', click: () => ctx.active && ctx.active.view.webContents.reload() },
       { label: 'Copy link', click: () => ctx.active && clipboard.writeText(ctx.active.url) },
-      { label: 'Open this page in Comet', click: () => { const w = createWindow('normal', profiles.get(a.profileId) ? a.profileId : null); const u = ctx.active ? ctx.active.url : a.url; w.topbar.webContents.once('did-finish-load', () => setTimeout(() => newTab(w, u, true), 300)); } },
+      { label: 'Open this page in Comet', click: () => { const u = ctx.active ? ctx.active.url : a.url; if (!spawnSelf(/^https?:/i.test(u) ? [u] : [])) shell.openExternal(u); } },
       { type: 'separator' },
       { label: 'Zoom in', click: () => zoom(ctx, 0.5) }, { label: 'Zoom out', click: () => zoom(ctx, -0.5) }, { label: 'Actual size', click: () => zoom(ctx, 0) },
       { type: 'separator' },
@@ -746,15 +778,24 @@ function registerIpc() {
 
 // ---------- installed web apps ----------
 const launchExe = () => process.env.PORTABLE_EXECUTABLE_FILE || process.env.APPIMAGE || process.execPath;
-const appsDir = () => path.join(app.getPath('userData'), 'webapps');
+const appsDir = () => path.join(BASE_DATA, 'webapps');
 
 const installedFor = (url) => { try { const id = webapps.idFor(new URL(url).origin + '/'); return appsStore && appsStore.get('apps').some((a) => a.id === id); } catch (_) { return false; } };
 
 function openApp(id) {
   const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return false;
+  if (APP_ID !== id && !SMOKE) return spawnSelf(['--app=' + id]); // its own process; if it is already running it just comes to the front
   const open = [...ctxs.values()].find((c) => c.app && c.app.id === id);
   if (open && !open.win.isDestroyed()) { if (open.win.isMinimized()) open.win.restore(); open.win.focus(); return true; }
   createWindow('normal', profiles.get(a.profileId) ? a.profileId : null, a);
+  return true;
+}
+
+function openAppHere(id) { // this process is the web app: show its window
+  const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return false;
+  const open = [...ctxs.values()].find((c) => c.app && c.app.id === id);
+  if (open && !open.win.isDestroyed()) { if (open.win.isMinimized()) open.win.restore(); open.win.focus(); return true; }
+  createWindow('normal', null, a);
   return true;
 }
 
@@ -888,6 +929,7 @@ async function removeApp(id, keepOpen, wipeData) {
   appsStore.set('apps', appsStore.get('apps').filter((x) => x.id !== id)); appsStore.flush();
   iconCache.delete(a.icon); unregisterApp(id);
   if (wipeData) {
+    setTimeout(() => { try { fs.rmSync(path.join(BASE_DATA, 'AppRuns', id), { recursive: true, force: true }); } catch (_) { /* in use */ } }, 1500);
     try {
       const pid = profiles.get(a.profileId) ? a.profileId : null;
       const s = pid ? session.fromPartition(profiles.partition(pid)) : null;
@@ -954,12 +996,12 @@ if (SMOKE) app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const root = app.getPath('userData');
   settings = new JsonStore(path.join(root, 'settings.json'), {
-    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: true, clearOnExit: false, accent: 'space', wallpaper: 'stars', wallpaperFile: '', wallpaperStamp: 0, connections: 16, simultaneous: 5, uploadLimit: '0',
+    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: true, clearOnExit: false, restoreTabs: true, accent: 'space', wallpaper: 'stars', wallpaperFile: '', wallpaperStamp: 0, connections: 16, simultaneous: 5, uploadLimit: '0',
     folder: path.join(app.getPath('downloads'), 'Comet Downloads'),
   });
   fs.mkdirSync(settings.get('folder'), { recursive: true });
   profiles = new Profiles(root, safeStorage);
-  appsStore = new JsonStore(path.join(root, 'webapps', 'apps.json'), { apps: [] });
+  appsStore = new JsonStore(path.join(BASE_DATA, 'webapps', 'apps.json'), { apps: [] });
   adblock = new Adblock({ file: path.join(root, 'adblock-engine.bin') });
   hooks = new Hooks({
     adblock,
@@ -991,15 +1033,26 @@ app.whenReady().then(async () => {
   adblock.load((u, o) => net.fetch(u, o)).catch(() => {});
   if (aria.available()) aria.start().catch((e) => console.error('engine', e.message));
 
-  const splash = SMOKE ? null : showSplash();
+  const splash = (SMOKE || APP_ID) ? null : showSplash();
   const started = Date.now();
   const launchId = webapps.appIdArg(process.argv);
   const gone = uninstallArg(process.argv);
   if (gone && !SMOKE) { silentUninstall(gone).finally(() => { if (splash) splash.destroy(); setTimeout(() => app.quit(), 300); }); return; }
-  const open = () => { if (!(launchId && openApp(launchId))) createWindow('normal'); if (splash) setTimeout(() => splash.destroy(), 400); };
+  const open = () => {
+    if (launchId) { if (!openAppHere(launchId)) app.quit(); } else { const c = createWindow('normal'); const u = urlArg(process.argv); if (u) newTab(c, u); }
+    if (splash) setTimeout(() => splash.destroy(), 400);
+  };
   if (SMOKE) return smoke();
   setTimeout(open, launchId ? 0 : Math.max(0, 1600 - (Date.now() - started)));
-  app.on('second-instance', (_e, argv) => { const gid = uninstallArg(argv); if (gid) { silentUninstall(gid); return; } const id = webapps.appIdArg(argv); if (id && openApp(id)) return; const w = BrowserWindow.getAllWindows().find((x) => ctxs.has(x.id) && !ctxs.get(x.id).app); if (!w) { createWindow('normal'); return; } if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+  app.on('second-instance', (_e, argv) => {
+    const gid = uninstallArg(argv); if (gid) { silentUninstall(gid); return; }
+    if (APP_ID) { openAppHere(APP_ID); return; } // a web app process only ever shows its own app
+    const w = BrowserWindow.getAllWindows().find((x) => ctxs.has(x.id) && !ctxs.get(x.id).app);
+    const u = urlArg(argv);
+    if (!w) { const c = createWindow('normal'); if (u) newTab(c, u); return; }
+    if (w.isMinimized()) w.restore(); w.focus();
+    if (u) newTab(ctxs.get(w.id), u);
+  });
   app.on('activate', () => { if (![...ctxs.values()].some((c) => !c.app)) createWindow('normal'); });
 });
 
@@ -1025,6 +1078,38 @@ async function smoke() {
       await aria.start();
       const v = await aria.rpc('aria2.getVersion');
       console.log('SMOKE_ARIA ' + v.version);
+      // Real downloads against a local server: a plain file, the same file again (must be renamed), and a torrent that uses the server as its web seed.
+      const http = require('http'); const crypto2 = require('crypto'); const os = require('os');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'comet-dl-')); settings.data.folder = tmp;
+      const body = crypto2.randomBytes(3 * 1024 * 1024 + 123);
+      const srv = http.createServer((rq, rs) => {
+        const m = /bytes=(\d+)-(\d*)/.exec(rq.headers.range || '');
+        if (m) { const st = +m[1]; const en = m[2] ? +m[2] : body.length - 1; rs.writeHead(206, { 'Content-Range': `bytes ${st}-${en}/${body.length}`, 'Content-Length': en - st + 1, 'Accept-Ranges': 'bytes', 'Content-Type': 'application/octet-stream' }); rs.end(body.subarray(st, en + 1)); }
+        else { rs.writeHead(200, { 'Content-Length': body.length, 'Accept-Ranges': 'bytes', 'Content-Type': 'application/octet-stream' }); rs.end(body); }
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const hp = srv.address().port;
+      const waitDone = async (gid, ms) => { for (let i = 0; i < ms / 250; i++) { const it = aria.list().find((x) => x.gid === gid); if (it && it.status === 'complete') return it; if (it && it.status === 'error') return it; await new Promise((r) => setTimeout(r, 250)); } return aria.list().find((x) => x.gid === gid) || null; };
+      const g1 = await aria.addUrl({ url: `http://127.0.0.1:${hp}/sample.bin`, userAgent: 'smoke' });
+      const d1 = await waitDone(g1, 30000);
+      const ok1 = d1 && d1.status === 'complete' && fs.existsSync(path.join(tmp, 'sample.bin')) && fs.statSync(path.join(tmp, 'sample.bin')).size === body.length;
+      console.log('SMOKE_DOWNLOAD ' + (ok1 ? 'ok' : 'FAILED ' + JSON.stringify(d1)));
+      if (!ok1) return fail('http download');
+      let asked = 0;
+      const g2 = await aria.addUrl({ url: `http://127.0.0.1:${hp}/sample.bin`, userAgent: 'smoke', ask: async () => { asked++; return 'again'; } });
+      const d2 = await waitDone(g2, 30000);
+      const ok2 = asked === 1 && d2 && d2.status === 'complete' && fs.existsSync(path.join(tmp, 'sample (1).bin'));
+      console.log('SMOKE_DUPLICATE ' + (ok2 ? 'ok renamed to ' + d2.name : 'FAILED asked=' + asked + ' ' + JSON.stringify(d2)));
+      if (!ok2) return fail('duplicate rename');
+      // torrent with a web seed (no peers needed)
+      const benc = (x) => Array.isArray(x) ? Buffer.concat([Buffer.from('l'), ...x.map(benc), Buffer.from('e')]) : Buffer.isBuffer(x) ? Buffer.concat([Buffer.from(x.length + ':'), x]) : typeof x === 'number' ? Buffer.from('i' + x + 'e') : typeof x === 'string' ? benc(Buffer.from(x)) : Buffer.concat([Buffer.from('d'), ...Object.keys(x).sort().flatMap((k) => [benc(k), benc(x[k])]), Buffer.from('e')]);
+      const PL = 262144; const pieces = Buffer.concat(Array.from({ length: Math.ceil(body.length / PL) }, (_, i) => crypto2.createHash('sha1').update(body.subarray(i * PL, (i + 1) * PL)).digest()));
+      const tor = benc({ info: { name: 'seeded.bin', length: body.length, 'piece length': PL, pieces }, 'url-list': [`http://127.0.0.1:${hp}/sample.bin`] });
+      const g3 = await aria.addTorrentFile(tor);
+      let d3 = null; for (let i = 0; i < 160; i++) { d3 = aria.list().find((x) => x.name === 'seeded.bin'); if (d3 && (d3.status === 'complete' || d3.status === 'seeding' || d3.done >= d3.total && d3.total)) break; await new Promise((r) => setTimeout(r, 250)); }
+      const ok3 = fs.existsSync(path.join(tmp, 'seeded.bin')) && fs.statSync(path.join(tmp, 'seeded.bin')).size === body.length && d3 && d3.done === d3.total;
+      console.log('SMOKE_TORRENT ' + (ok3 ? 'ok' : 'FAILED ' + JSON.stringify(d3)));
+      if (!ok3) return fail('torrent download');
+      srv.close();
     }
     for (let i = 0; i < 150 && (adblock.state === 'loading' || adblock.updating || !adblock.updated); i++) await new Promise((r) => setTimeout(r, 1000));
     const probe = (u, t) => !!adblock.match(u, 'https://example.com/', t);

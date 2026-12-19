@@ -76,6 +76,7 @@ async function draw() {
     sw('stripTracking', 'Remove tracking from links', 'Strips things like utm_ and fbclid from addresses.'),
     sw('gpc', 'Ask sites not to track or sell my data', 'Sends the Global Privacy Control and Do Not Track signals.'),
     sw('blockThirdPartyCookies', 'Block third-party cookies', 'Stops ad networks following you across sites. Some sign-in buttons on other sites may stop working.'),
+    sw('restoreTabs', 'Reopen my tabs when Comet starts', 'Picks up where you left off, so you do not need to go back through history.'),
     sw('clearOnExit', 'Clear cookies and site data when Comet closes', 'Like a fresh start each time. You will be signed out of sites, including installed web apps. Saved passwords and downloads are kept.'));
   pv.append(line('Tor window', info.torAvailable ? 'Sends the window’s traffic through the Tor network.' : 'The Tor program is not included in this build.', h('button', { class: 'btn ghost sm', disabled: !info.torAvailable, onclick: () => C.invoke('win:new', 'tor') }, 'Open')));
   root.append(pv);
