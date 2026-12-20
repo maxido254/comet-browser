@@ -993,6 +993,10 @@ function showSplash() {
   return s;
 }
 
+// A stray error must never take the whole browser down with a crash dialog.
+process.on('uncaughtException', (err) => { try { console.error('uncaught', err && err.stack || err); } catch (_) { /* ignore */ } });
+process.on('unhandledRejection', (err) => { try { console.error('unhandled', err && err.stack || err); } catch (_) { /* ignore */ } });
+
 // ---------- start ----------
 if (SMOKE) app.disableHardwareAcceleration();
 app.whenReady().then(async () => {

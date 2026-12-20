@@ -50,18 +50,23 @@ class Aria extends EventEmitter {
     if (tr) args.push('--bt-tracker=' + tr);
     this.proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     this.proc.stderr.on('data', (d) => { this.lastErr = d.toString().slice(-300); });
-    this.proc.once('exit', () => { this.proc = null; clearInterval(this.poller); this.poller = null; });
+    this.proc.once('exit', () => {
+      this.proc = null; clearInterval(this.poller); this.poller = null;
+      // If the engine dies on its own, start it again (a few times) so downloads do not silently stop.
+      if (!this.stopping && (this.restarts = (this.restarts || 0) + 1) <= 5) setTimeout(() => this.start().catch(() => {}), 1500);
+    });
     // wait until RPC answers
     for (let i = 0; i < 50; i++) {
       try { await this.rpc('aria2.getVersion'); break; } catch (_) { await new Promise((r) => setTimeout(r, 120)); }
       if (!this.proc) throw new Error('Download engine stopped: ' + (this.lastErr || ''));
     }
-    this.poller = setInterval(() => this.poll().catch(() => {}), 1000);
+    this.poller = setInterval(() => { if (this.polling) return; this.polling = true; this.poll().catch(() => {}).finally(() => { this.polling = false; }); }, 1000); // never overlap polls
   }
   async rpc(method, params = []) {
     const res = await fetch(`http://127.0.0.1:${this.port}/jsonrpc`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: String(++this.reqId), method, params: ['token:' + this.secret, ...params] }),
+      signal: AbortSignal.timeout(10000),
     });
     const j = await res.json();
     if (j.error) throw new Error(j.error.message);
@@ -214,6 +219,7 @@ class Aria extends EventEmitter {
   async clearFinished() { await this.rpc('aria2.purgeDownloadResult'); }
   sweepCookies() { try { fs.rmSync(path.join(this.dataDir, 'cookies'), { recursive: true, force: true }); } catch (_) { /* ignore */ } }
   async stop() {
+    this.stopping = true;
     clearInterval(this.poller); this.sweepCookies();
     if (this.proc) { try { await this.rpc('aria2.shutdown'); } catch (_) { try { this.proc.kill(); } catch (__) { /* gone */ } } }
   }

@@ -123,6 +123,14 @@ class MainActivity : ComponentActivity() {
         host.handleIntent(intent)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Low on memory: let background tabs give back their caches before the system closes the app.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            host.tabs.forEachIndexed { i, t -> if (i != host.currentIndex) try { t.web.clearCache(false) } catch (_: Exception) { } }
+        }
+    }
+
     override fun onStop() {
         host.saveSession()
         super.onStop()
