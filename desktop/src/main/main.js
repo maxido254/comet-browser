@@ -15,7 +15,7 @@ if (APP_ID && !SMOKE) {
   const own = path.join(BASE_DATA, 'AppRuns', APP_ID);
   fs.mkdirSync(own, { recursive: true });
   // start from the browser's current settings and ad-blocking lists
-  for (const n of ['settings.json', 'adblock-engine.bin', 'adhosts.txt', 'filters']) {
+  for (const n of ['settings.json', 'adhosts.txt']) {
     try { const src = path.join(BASE_DATA, n); const dst = path.join(own, n); if (fs.existsSync(src) && (!fs.existsSync(dst) || fs.statSync(src).mtimeMs > fs.statSync(dst).mtimeMs)) fs.cpSync(src, dst, { recursive: true, force: true }); } catch (_) { /* optional */ }
   }
   app.setPath('userData', own);
@@ -221,7 +221,7 @@ function addHistory(ctx, tab) {
   lib.set('history', h);
 }
 
-function newTab(ctx, input, activate = true) {
+function newTab(ctx, input, activate = true, lazy = false) {
   const wc = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, session: ctx.ses, spellcheck: true } });
   const tab = { id: tabSeq++, view: wc, title: '', url: '', favicon: '', loading: false, videos: [], blocked: 0 };
   const w = wc.webContents;
@@ -276,13 +276,15 @@ function newTab(ctx, input, activate = true) {
   w.on('destroyed', () => owners.delete(w.id));
   if (activate) activateTab(ctx, tab);
   const r = resolveInput(input || 'comet://newtab', settings.get('engine'));
-  if (ctx.kind === 'tor' && !ctx.torReady) tab.pendingUrl = r.url, w.loadURL('comet://torwait');
+  if (lazy && !activate) { tab.lazyUrl = r.url; tab.url = r.url; try { tab.title = new URL(r.url).hostname; } catch (_) { /* keep empty */ } } // restored tab: loads when first opened, so many tabs do not all start at once
+  else if (ctx.kind === 'tor' && !ctx.torReady) tab.pendingUrl = r.url, w.loadURL('comet://torwait');
   else w.loadURL(r.url).catch(() => {});
   return tab;
 }
 
 function activateTab(ctx, tab) {
   ctx.active = tab;
+  if (tab.lazyUrl) { const u = tab.lazyUrl; tab.lazyUrl = ''; tab.view.webContents.loadURL(u).catch(() => {}); }
   ctx.win.contentView.addChildView(tab.view); // brings it to the front
   if (ctx.videos) ctx.win.contentView.addChildView(ctx.videos);
   if (ctx.sidebar) ctx.win.contentView.addChildView(ctx.sidebar);
@@ -428,7 +430,7 @@ function createWindow(kind, profileId, appDef) {
     const sv = settings.get('session');
     const back = !sessionRestored && kind === 'normal' && settings.get('restoreTabs') && sv && sv.profileId === ctx.profileId && Array.isArray(sv.urls) ? sv.urls.filter((u) => typeof u === 'string' && /^(https?:|comet:)/i.test(u)).slice(0, 40) : [];
     if (kind === 'normal') sessionRestored = true;
-    if (back.length) { back.forEach((u, i) => newTab(ctx, u, false)); const t = ctx.tabs[Math.min(Math.max(0, sv.active | 0), ctx.tabs.length - 1)]; if (t) activateTab(ctx, t); }
+    if (back.length) { back.slice(0, 15).forEach((u) => newTab(ctx, u, false, true)); const t = ctx.tabs[Math.min(Math.max(0, sv.active | 0), ctx.tabs.length - 1)]; if (t) activateTab(ctx, t); }
     else newTab(ctx, 'comet://newtab');
     ctx.win.show();
   });
@@ -1002,7 +1004,9 @@ app.whenReady().then(async () => {
   fs.mkdirSync(settings.get('folder'), { recursive: true });
   profiles = new Profiles(root, safeStorage);
   appsStore = new JsonStore(path.join(BASE_DATA, 'webapps', 'apps.json'), { apps: [] });
-  adblock = new Adblock({ file: path.join(root, 'adblock-engine.bin') });
+  // The old, much larger engine (16 lists) used too much memory; it is replaced by a smaller one and removed.
+  for (const old of ['adblock-engine.bin', 'filters/ublock-annoy.txt', 'filters/ublock-cookies.txt', 'filters/ublock-abuse.txt', 'filters/adguard-tracking.txt', 'filters/adguard-mobile.txt', 'filters/adaway.txt', 'filters/adguard-base.txt']) { try { fs.rmSync(path.join(root, old), { force: true }); } catch (_) { /* gone */ } }
+  adblock = new Adblock({ file: path.join(root, 'adblock-engine-v2.bin'), lite: !!APP_ID });
   hooks = new Hooks({
     adblock,
     file: path.join(root, 'adhosts.txt'), getSettings,

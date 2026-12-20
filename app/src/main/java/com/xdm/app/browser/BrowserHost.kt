@@ -67,7 +67,7 @@ class BrowserHost(val activity: ComponentActivity) {
         return try {
             val arr = org.json.JSONArray(sessionPrefs.getString("tabs", "[]") ?: "[]")
             if (arr.length() == 0 || Settings.clearOnExit) return false
-            for (i in 0 until minOf(arr.length(), 12)) newTab(arr.getString(i))
+            for (i in 0 until minOf(arr.length(), 4)) newTab(arr.getString(i))
             currentIndex = sessionPrefs.getInt("index", 0).coerceIn(0, tabs.lastIndex)
             true
         } catch (_: Exception) {

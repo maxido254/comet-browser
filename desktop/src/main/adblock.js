@@ -15,22 +15,15 @@ const LISTS = [
   { id: 'ublock-badware', name: 'uBlock badware', url: 'https://ublockorigin.github.io/uAssets/filters/badware.txt' },
   { id: 'ublock-quick', name: 'uBlock quick fixes (YouTube and others)', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt' },
   { id: 'ublock-unbreak', name: 'uBlock unbreak (stops sites breaking)', url: 'https://ublockorigin.github.io/uAssets/filters/unbreak.txt' },
-  { id: 'ublock-annoy', name: 'uBlock annoyances (pop-ups, overlays)', url: 'https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt' },
-  { id: 'ublock-cookies', name: 'uBlock cookie notices', url: 'https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt' },
-  { id: 'ublock-abuse', name: 'uBlock resource abuse', url: 'https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt' },
-  { id: 'adguard-tracking', name: 'AdGuard tracking protection', url: 'https://filters.adtidy.org/extension/ublock/filters/3.txt' },
   { id: 'adguard-popups', name: 'AdGuard pop-up blocker', url: 'https://filters.adtidy.org/extension/ublock/filters/19.txt' },
-  { id: 'adguard-mobile', name: 'AdGuard mobile ads', url: 'https://filters.adtidy.org/extension/ublock/filters/11.txt' },
-  { id: 'adaway', name: 'AdAway hosts', url: 'https://adaway.org/hosts.txt' },
   { id: 'peterlowe', name: 'Peter Lowe ad servers', url: 'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=1&mimetype=plaintext' },
-  { id: 'adguard-base', name: 'AdGuard base', url: 'https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt' },
 ];
 const DAY = 864e5;
 
 class Adblock {
   // `lib` is only replaced in tests.
-  constructor({ file, dir, lib }) {
-    this.file = file; this.dir = dir || path.join(path.dirname(file), 'filters');
+  constructor({ file, dir, lib, lite }) {
+    this.lite = !!lite; this.file = file; this.dir = dir || path.join(path.dirname(file), 'filters');
     this.engine = null; this.lib = lib || null; this.state = 'loading'; this.error = '';
     this.updated = 0; this.matched = 0; this.updating = false; this.lists = LISTS.map((l) => ({ id: l.id, name: l.name, ok: null, rules: 0, bytes: 0 }));
     this.useWorker = !lib; this.message = ''; this.onChange = () => {};
@@ -40,6 +33,7 @@ class Adblock {
   changed() { try { this.onChange(this.info()); } catch (_) { /* ignore */ } }
   lib_() { if (!this.lib) this.lib = require('@ghostery/adblocker'); return this.lib; }
   async load(fetchFn) {
+    if (this.lite) { try { this.lib_(); this.fetchFn = fetchFn; await this.quickStart(); } catch (e) { this.state = 'unavailable'; this.error = e.message; } this.changed(); return; } // web app windows use the small ready-made engine
     try { this.lib_(); } catch (e) { this.state = 'unavailable'; this.error = e.message; this.changed(); return; }
     this.fetchFn = fetchFn;
     this.readCachedInfo();

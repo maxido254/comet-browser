@@ -39,7 +39,7 @@ class Aria extends EventEmitter {
       `--max-connection-per-server=${s.connections}`, `--split=${s.connections}`, '--min-split-size=1M',
       `--max-concurrent-downloads=${s.simultaneous}`, '--file-allocation=none', '--disk-cache=64M',
       '--enable-dht=true', '--enable-dht6=true', '--bt-enable-lpd=true', '--enable-peer-exchange=true',
-      '--bt-max-peers=0', '--bt-min-crypto-level=arc4', '--bt-request-peer-speed-limit=10M',
+      '--bt-max-peers=80', '--bt-min-crypto-level=arc4', '--bt-request-peer-speed-limit=10M',
       '--seed-ratio=1.0', '--bt-save-metadata=true', '--bt-detach-seed-only=true',
       '--follow-torrent=true', '--max-overall-upload-limit=' + (s.uploadLimit || '0'),
       `--dht-file-path=${path.join(this.dataDir, 'dht.dat')}`, `--dht-file-path6=${path.join(this.dataDir, 'dht6.dat')}`,
