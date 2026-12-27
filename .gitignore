@@ -23,4 +23,4 @@ desktop/resources/trackers.txt
 klite/build/
 klite/app/build/
 klite/.gradle/
-node_modules/
+node_modules
