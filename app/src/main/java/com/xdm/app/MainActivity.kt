@@ -596,7 +596,7 @@ private fun WebHost(tab: BrowserTab) {
         update = { pull ->
             val container = pull.tag as FrameLayout
             // Only pull when the page is already at its top.
-            pull.setOnChildScrollUpCallback { _, _ -> !tab.hasWeb || tab.isStart || tab.web.scrollY > 0 }
+            pull.setOnChildScrollUpCallback { _, _ -> !tab.hasWeb || tab.isStart || tab.web.scrollY > 0 || tab.touchInPanel }
             pull.setOnRefreshListener {
                 tab.web.reload()
                 pull.postDelayed({ pull.isRefreshing = false }, 800)

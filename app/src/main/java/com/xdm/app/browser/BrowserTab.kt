@@ -177,6 +177,15 @@ class BrowserTab(
 
     /** Back/forward list and scroll position carried over from before a restart or unload. */
     private var savedState: ByteArray? = null
+
+    /** True when the last touch began on something that scrolls or pans by itself. */
+    @Volatile var touchInPanel = false
+        private set
+
+    private inner class PullGuard {
+        @android.webkit.JavascriptInterface
+        fun set(inside: Boolean) { touchInPanel = inside }
+    }
     private var savedScroll = 0
     private var pendingScroll = 0
 
@@ -250,6 +259,7 @@ class BrowserTab(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configure(web: WebView) {
+        web.addJavascriptInterface(PullGuard(), "CometPull")
         web.settings.apply {
             javaScriptEnabled = true
             javaScriptCanOpenWindowsAutomatically = false // no pop-ups without a tap
@@ -409,6 +419,8 @@ class BrowserTab(
             }
 
             override fun onPageFinished(view: WebView, u: String?) {
+                touchInPanel = false
+                view.evaluateJavascript(PULL_JS, null)
                 val y = pendingScroll
                 pendingScroll = 0
                 if (y > 0) restoreScroll(view, y, 20, view.scrollY)
@@ -771,7 +783,15 @@ class BrowserTab(
 
 private const val READER_JS = """(function(){
   if (document.getElementById('comet-reader')) { location.reload(); return; }
-  var root = document.querySelector('article') || document.querySelector('[itemprop=articleBody]') || document.querySelector('main') || document.body;
+  var size = function(e){ return e ? e.textContent.trim().length : 0; };
+  var score = new Map(), total = 0, best = null;
+  document.querySelectorAll('p').forEach(function(p){
+    if (p.closest('nav,aside,footer,form')) return;
+    var l = size(p), k = p.parentElement; total += l; score.set(k, (score.get(k) || 0) + l);
+    if (!best || score.get(k) > score.get(best)) best = k;
+  });
+  var art = document.querySelector('[itemprop=articleBody]') || document.querySelector('article');
+  var root = size(art) > 600 ? art : (best && score.get(best) > total / 2 ? best : document.querySelector('main') || document.body);
   var box = document.createElement('div'); box.id = 'comet-reader';
   box.style.cssText = 'max-width:42em;margin:0 auto;padding:20px;font:19px/1.65 serif;color:#222;background:#faf8f3';
   var h = document.createElement('h1'); h.textContent = document.title; box.appendChild(h);
@@ -787,4 +807,17 @@ private const val READER_JS = """(function(){
   });
   document.head.querySelectorAll('style,link[rel=stylesheet]').forEach(function(s){ s.remove(); });
   document.body.replaceChildren(box); document.body.style.cssText = 'margin:0;background:#faf8f3'; scrollTo(0,0);
+})();"""
+
+private const val PULL_JS = """(function(){
+  if (window.__cometPull) return; window.__cometPull = true;
+  document.addEventListener('touchstart', function(e){
+    var n = e.target, inside = false;
+    while (n && n.nodeType === 1 && n !== document.body && n !== document.documentElement) {
+      var s = getComputedStyle(n);
+      if (s.touchAction === 'none' || n.tagName === 'IFRAME' || (/(auto|scroll)/.test(s.overflowY) && n.scrollHeight > n.clientHeight)) { inside = true; break; }
+      n = n.parentElement;
+    }
+    CometPull.set(inside);
+  }, { capture: true, passive: true });
 })();"""
