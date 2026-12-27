@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** Bookmarks and browsing history, kept in app-private storage. Call [init] once at startup. */
 object Library {
-    data class Entry(val title: String, val url: String, val time: Long = 0L)
+    data class Entry(val title: String, val url: String, val time: Long = 0L, val folder: String = "")
 
     private const val MAX_HISTORY = 500
 
@@ -80,6 +80,13 @@ object Library {
         write("bookmarks", bookmarks)
     }
 
+    fun moveBookmark(entry: Entry, folder: String) {
+        val i = bookmarks.indexOf(entry)
+        if (i < 0) return
+        bookmarks[i] = entry.copy(folder = folder.trim())
+        write("bookmarks", bookmarks)
+    }
+
     fun removeBookmark(entry: Entry) {
         bookmarks.remove(entry)
         write("bookmarks", bookmarks)
@@ -109,7 +116,7 @@ object Library {
             val arr = JSONArray(raw)
             (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                Entry(o.getString("title"), o.getString("url"), o.optLong("time"))
+                Entry(o.getString("title"), o.getString("url"), o.optLong("time"), o.optString("folder"))
             }
         } catch (_: Exception) {
             emptyList()
@@ -119,7 +126,7 @@ object Library {
     private fun write(key: String, list: List<Entry>) {
         val arr = JSONArray()
         list.forEach {
-            arr.put(JSONObject().put("title", it.title).put("url", it.url).put("time", it.time))
+            arr.put(JSONObject().put("title", it.title).put("url", it.url).put("time", it.time).put("folder", it.folder))
         }
         prefs.edit().putString(key, arr.toString()).apply()
     }

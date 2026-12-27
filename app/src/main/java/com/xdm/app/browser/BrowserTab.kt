@@ -211,12 +211,22 @@ class BrowserTab(
         }
     }
 
+    /** Keeps trying while the page is still growing. Stops as soon as the person scrolls. */
+    private fun restoreScroll(v: WebView, y: Int, tries: Int, last: Int) {
+        v.postDelayed({
+            if (_web === v && v.scrollY == last) {
+                v.scrollTo(0, y)
+                if (v.scrollY < y - 20 && tries > 0) restoreScroll(v, y, tries - 1, v.scrollY)
+            }
+        }, 500)
+    }
+
     fun writeState(o: org.json.JSONObject) {
         if (!url.startsWith("http")) return
         capture()
         o.put("y", savedScroll)
         val bytes = savedState ?: return
-        if (bytes.size <= 100_000) o.put("h", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+        if (bytes.size <= 1_000_000) o.put("h", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
     }
 
     fun readState(o: org.json.JSONObject) {
@@ -401,7 +411,7 @@ class BrowserTab(
             override fun onPageFinished(view: WebView, u: String?) {
                 val y = pendingScroll
                 pendingScroll = 0
-                if (y > 0) view.postDelayed({ view.scrollTo(0, y) }, 400)
+                if (y > 0) restoreScroll(view, y, 20, view.scrollY)
                 sync(u)
                 AdBlocker.cosmeticScript(pageHost)?.let { view.evaluateJavascript(it, null) }
                 applyDesktopViewport(view)

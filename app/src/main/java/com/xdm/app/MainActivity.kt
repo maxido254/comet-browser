@@ -132,6 +132,13 @@ class MainActivity : ComponentActivity() {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) host.trim(aggressive = true)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (host.customView != null && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            try { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build()) } catch (_: Exception) { }
+        }
+    }
+
     override fun onStop() {
         host.saveSession()
         // Write cookies to disk now, so staying signed in survives the app being closed from Recents.

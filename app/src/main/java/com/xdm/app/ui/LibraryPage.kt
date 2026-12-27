@@ -21,6 +21,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,7 +45,12 @@ import com.xdm.app.Library
 fun LibraryPage(initialTab: Int, onOpen: (String) -> Unit, onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var tab by remember { mutableIntStateOf(initialTab) }
-    val entries = if (tab == 0) Library.bookmarks else Library.history
+    var folder by remember { mutableStateOf("") }
+    var moving by remember { mutableStateOf<Library.Entry?>(null) }
+    val folders = Library.bookmarks.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
+    if (folder !in folders) folder = ""
+    val entries = if (tab == 1) Library.history else Library.bookmarks.filter { folder.isEmpty() || it.folder == folder }
+    moving?.let { e -> MoveDialog(e, folders) { moving = null } }
 
     Column(Modifier.fillMaxSize().background(cs.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -54,6 +64,14 @@ fun LibraryPage(initialTab: Int, onOpen: (String) -> Unit, onBack: () -> Unit) {
             FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Bookmarks") })
             Spacer(Modifier.size(8.dp))
             FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("History") })
+        }
+        if (tab == 0 && folders.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                (listOf("") + folders).forEach { f ->
+                    FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f.ifEmpty { "All" }) })
+                    Spacer(Modifier.size(8.dp))
+                }
+            }
         }
         if (entries.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -82,6 +100,7 @@ fun LibraryPage(initialTab: Int, onOpen: (String) -> Unit, onBack: () -> Unit) {
                             Text(e.title, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(e.url, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        if (tab == 0) TextButton(onClick = { moving = e }) { Text("Move") }
                         IconTap(onClick = { if (tab == 0) Library.removeBookmark(e) else Library.removeHistory(e) }) {
                             CometIcon(Ic.CLOSE, cs.onSurfaceVariant, 18.dp)
                         }
@@ -90,4 +109,21 @@ fun LibraryPage(initialTab: Int, onOpen: (String) -> Unit, onBack: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun MoveDialog(e: Library.Entry, folders: List<String>, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(e.folder) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Move to folder") },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Folder name (empty for none)") })
+                folders.forEach { f -> TextButton(onClick = { name = f }) { Text(f) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = { Library.moveBookmark(e, name); onClose() }) { Text("Move") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
 }
