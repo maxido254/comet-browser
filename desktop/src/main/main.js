@@ -717,6 +717,7 @@ function registerIpc() {
     lib.set('bookmarks', b); pushState(ctx); broadcast('bookmarks', b);
   });
   handle('bm:list', (ctx) => (libOf(ctx) ? libOf(ctx).get('bookmarks') : []));
+  handle('bm:move', (ctx, e, url, folder) => { const lib = libOf(ctx); if (!lib) return; const list = lib.get('bookmarks').map((x) => (x.url === url ? { ...x, folder: String(folder || '').trim().slice(0, 80) } : x)); lib.set('bookmarks', list); broadcast('bookmarks', list); });
   handle('bm:remove', (ctx, e, url) => { const lib = libOf(ctx); if (!lib) return; lib.set('bookmarks', lib.get('bookmarks').filter((x) => x.url !== url)); pushState(ctx); broadcast('bookmarks', lib.get('bookmarks')); });
   handle('sidebar:toggle', (ctx) => toggleSidebar(ctx));
   handle('sidebar:open', (ctx, e, url) => { if (ctx.active && /^https?:/.test(url)) ctx.active.view.webContents.loadURL(url); });
