@@ -31,10 +31,10 @@ import java.util.Date
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private val BG = Color.parseColor("#070A11")
-    private val SURF = Color.parseColor("#111A2E")
-    private val PRI = Color.parseColor("#8FD6FF")
-    private val DIM = Color.parseColor("#93A2C2")
+    private val BG = Color.parseColor("#0B0711")
+    private val SURF = Color.parseColor("#1C112E")
+    private val PRI = Color.parseColor("#B88FFF")
+    private val DIM = Color.parseColor("#A493C2")
     private lateinit var regular: Typeface
     private lateinit var medium: Typeface
     private val ui = Handler(Looper.getMainLooper())
@@ -71,7 +71,7 @@ class MainActivity : Activity() {
     }
 
     private fun button(label: String, onClick: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 15f; typeface = medium; setTextColor(Color.parseColor("#041018")); gravity = Gravity.CENTER
+        text = label; textSize = 15f; typeface = medium; setTextColor(Color.parseColor("#0B0418")); gravity = Gravity.CENTER
         background = GradientDrawable().apply { setColor(PRI); cornerRadius = dp(12).toFloat() }
         setPadding(dp(18), dp(11), dp(18), dp(11))
         setOnClickListener { onClick() }
@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         var on = false
         override fun onDraw(c: Canvas) {
             val cx = width / 2f; val cy = height / 2f; val r = minOf(cx, cy) - dp(8)
-            p.style = Paint.Style.FILL; p.color = if (on) Color.parseColor("#12304A") else SURF
+            p.style = Paint.Style.FILL; p.color = if (on) Color.parseColor("#27124A") else SURF
             c.drawCircle(cx, cy, r, p)
             p.style = Paint.Style.STROKE; p.strokeWidth = dp(5).toFloat(); p.strokeCap = Paint.Cap.ROUND
             p.color = if (on) PRI else DIM
@@ -147,7 +147,7 @@ class MainActivity : Activity() {
         val sub = text("", 13f, DIM).apply { gravity = Gravity.CENTER }
         val blockedNum = text("0", 26f, PRI, true)
         val totalNum = text("0", 26f, Color.WHITE, true)
-        val hint = text("", 12f, Color.parseColor("#FFC98A")).apply { gravity = Gravity.CENTER }
+        val hint = text("", 12f, Color.parseColor("#B58AFF")).apply { gravity = Gravity.CENTER }
         var onSince = 0L
         val v = page("K-Lite", false) {
             addView(power, LinearLayout.LayoutParams(-1, dp(220)))

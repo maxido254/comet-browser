@@ -49,8 +49,8 @@ object ErrorPage {
         val s = TextUtils.htmlEncode(host)
         return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${TextUtils.htmlEncode(title)}</title><style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#1b1f2a;--mut:#5d6578;--acc:$accent}
-@media(prefers-color-scheme:dark){:root{--bg:#0d1118;--fg:#e7ebf3;--mut:#9aa4ba}}
+:root{color-scheme:light dark;--bg:#fff;--fg:#201B2A;--mut:#675D78;--acc:$accent}
+@media(prefers-color-scheme:dark){:root{--bg:#110D18;--fg:#EBE7F3;--mut:#A69ABA}}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
 main{max-width:420px;padding:32px 28px}.dot{width:56px;height:56px;border-radius:50%;background:var(--acc);opacity:.18;margin-bottom:22px}
 h1{font-size:22px;font-weight:600;margin:0 0 8px}p{color:var(--mut);margin:0 0 6px}.site{font-size:14px;word-break:break-all;margin-bottom:26px}
@@ -63,7 +63,7 @@ button{background:var(--acc);color:#fff;border:0;border-radius:24px;padding:12px
     fun unreachable(ctx: Context, failing: String, code: Int): String {
         val (heading, message) = explain(code, isOnline(ctx))
         val retry = "location.replace(" + JSONObject.quote(failing).replace("&", "&amp;").replace("\"", "&quot;") + ")"
-        return page(TITLE, heading, message, hostOf(failing), "Try again", retry, "#2f80ed")
+        return page(TITLE, heading, message, hostOf(failing), "Try again", retry, "#752FED")
     }
 
     /** Page for a certificate problem. There is deliberately no way to carry on to the site. */
@@ -73,7 +73,7 @@ button{background:var(--acc);color:#fff;border:0;border-radius:24px;padding:12px
             "This connection isn\u2019t private",
             "Comet stopped this page because it couldn\u2019t confirm the site is really who it says it is. " +
                 "Someone on the network might be pretending to be it.",
-            host, "Go back", "history.back()", "#d93025",
+            host, "Go back", "history.back()", "#D93025",
         )
 
     private fun hostOf(url: String): String = try { android.net.Uri.parse(url).host ?: url } catch (_: Exception) { url }

@@ -836,7 +836,7 @@ private const val READER_JS = """(function(){
   var art = document.querySelector('[itemprop=articleBody]') || document.querySelector('article');
   var root = size(art) > 600 ? art : (best && score.get(best) > total / 2 ? best : document.querySelector('main') || document.body);
   var box = document.createElement('div'); box.id = 'comet-reader';
-  box.style.cssText = 'max-width:42em;margin:0 auto;padding:20px;font:19px/1.65 serif;color:#222;background:#faf8f3';
+  box.style.cssText = 'max-width:42em;margin:0 auto;padding:20px;font:19px/1.65 serif;color:#222;background:#FAF8F3';
   var h = document.createElement('h1'); h.textContent = document.title; box.appendChild(h);
   root.querySelectorAll('h2,h3,p,pre,blockquote,ul,ol,figure,img').forEach(function(n){
     if (n.closest('nav,aside,footer,form')) return;
@@ -849,7 +849,7 @@ private const val READER_JS = """(function(){
     box.appendChild(c);
   });
   document.head.querySelectorAll('style,link[rel=stylesheet]').forEach(function(s){ s.remove(); });
-  document.body.replaceChildren(box); document.body.style.cssText = 'margin:0;background:#faf8f3'; scrollTo(0,0);
+  document.body.replaceChildren(box); document.body.style.cssText = 'margin:0;background:#FAF8F3'; scrollTo(0,0);
 })();"""
 
 private const val PULL_JS = """(function(){

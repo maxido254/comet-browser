@@ -52,7 +52,7 @@ const suggest = require('./suggest');
 const ft = require('./filetypes');
 const webapps = require('./webapps');
 
-const ACCENTS = { space: '#8FD6FF', amber: '#FFC98A', violet: '#B79CFF', mint: '#7EE0B0', rose: '#FF9AA8' };
+const ACCENTS = { space: '#B88FFF', amber: '#B58AFF', violet: '#B79CFF', mint: '#7EE0B0', rose: '#FF9AA8' };
 const TAB_H = 40; const TOOL_H = 46; const INFO_H = 44; const BAR_H = 34; const FIND_H = 42; const SIDE_W = 260; const VID_H = 150;
 let appsStore; let profiles; let settings; let aria; let tor; let hooks; let hls; let adblock;
 const ctxs = new Map(); // window id -> ctx
@@ -216,7 +216,7 @@ function layout(ctx) {
 function uiView(ctx, name) {
   const view = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   owners.set(view.webContents.id, { ctx, role: 'ui' });
-  view.setBackgroundColor('#070A11');
+  view.setBackgroundColor('#0B0711');
   view.webContents.loadURL('comet://ui/' + name);
   return view;
 }
@@ -224,7 +224,7 @@ function uiView(ctx, name) {
 function profileInfo(ctx) {
   if (ctx.kind === 'tor') return { id: 'tor', name: 'Tor', color: '#B79CFF' };
   if (ctx.kind === 'private') return { id: 'private', name: 'Private', color: '#B79CFF' };
-  const p = profiles.get(ctx.profileId); return p ? { id: p.id, name: p.name, color: p.color } : { id: '?', name: 'Me', color: '#8FD6FF' };
+  const p = profiles.get(ctx.profileId); return p ? { id: p.id, name: p.name, color: p.color } : { id: '?', name: 'Me', color: '#B88FFF' };
 }
 function libOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).lib : null; }
 function vaultOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).vault : null; }
@@ -306,7 +306,7 @@ function newTab(ctx, input, activate = true, lazy = false, opts = null) {
   const tab = { id: tabSeq++, view: wc, title: '', url: '', favicon: '', loading: false, videos: [], blocked: 0, pinned: !!(opts && opts.pinned), lastActive: Date.now() };
   const w = wc.webContents;
   owners.set(w.id, { ctx, role: 'tab', tab });
-  wc.setBackgroundColor('#070A11');
+  wc.setBackgroundColor('#0B0711');
   // WebRTC must not reveal the real local/VPN-bypassing address.
   w.setWebRTCIPHandlingPolicy(ctx.kind === 'tor' ? 'disable_non_proxied_udp' : 'default_public_interface_only');
   if (opts && Number.isInteger(opts.index)) ctx.tabs.splice(Math.max(0, Math.min(opts.index, ctx.tabs.length)), 0, tab); else ctx.tabs.push(tab);
@@ -526,10 +526,10 @@ function createWindow(kind, profileId, appDef, restore) {
 
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const opts = {
-    width: Math.min(1280, width), height: Math.min(820, height), minWidth: 640, minHeight: 420, show: false, backgroundColor: '#070A11',
+    width: Math.min(1280, width), height: Math.min(820, height), minWidth: 640, minHeight: 420, show: false, backgroundColor: '#0B0711',
     title: appDef ? appDef.name : 'Comet', icon: appDef && appDef.icon ? appDef.icon : path.join(__dirname, '..', '..', 'build', 'icon.png'), autoHideMenuBar: true,
   };
-  if (process.platform === 'win32') Object.assign(opts, { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0c1220', symbolColor: '#cfe9ff', height: appDef ? APP_H : TAB_H } });
+  if (process.platform === 'win32') Object.assign(opts, { titleBarStyle: 'hidden', titleBarOverlay: { color: '#130C20', symbolColor: '#E1CFFF', height: appDef ? APP_H : TAB_H } });
   if (!appDef) { // remember where the window was, like most browsers do
     const st = settings.get('windowState');
     if (st && Number.isFinite(st.width) && Number.isFinite(st.height)) {
@@ -1340,7 +1340,7 @@ function toggleBookmarkQuick(ctx) {
 }
 
 function showSplash() {
-  const s = new BrowserWindow({ width: 440, height: 300, frame: false, resizable: false, show: false, backgroundColor: '#070A11', alwaysOnTop: true, skipTaskbar: true,
+  const s = new BrowserWindow({ width: 440, height: 300, frame: false, resizable: false, show: false, backgroundColor: '#0B0711', alwaysOnTop: true, skipTaskbar: true,
     webPreferences: { sandbox: true, contextIsolation: true } });
   s.loadURL('comet://ui/splash'); s.once('ready-to-show', () => s.show());
   return s;

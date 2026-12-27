@@ -33,7 +33,7 @@ import kotlin.random.Random
 @Composable
 fun LiveWallpaper(modifier: Modifier = Modifier) {
     val mode = Settings.wallpaper
-    val base = Color(0xFF070A11)
+    val base = Color(0xFF0B0711)
     Box(modifier.fillMaxSize()) {
         when (mode) {
             "none" -> Unit
@@ -65,7 +65,7 @@ private fun DrawnWallpaper(mode: String, base: Color) {
         drawRect(base)
         when (mode) {
             "aurora" -> {
-                val bands = listOf(Color(0xFF8FD6FF) to 0.30f, Color(0xFF78FFC8) to 0.40f, Color(0xFFB79CFF) to 0.48f)
+                val bands = listOf(Color(0xFFB88FFF) to 0.30f, Color(0xFF78FFC8) to 0.40f, Color(0xFFB79CFF) to 0.48f)
                 for ((bi, b) in bands.withIndex()) {
                     var x = 0f
                     while (x < w) {
@@ -82,7 +82,7 @@ private fun DrawnWallpaper(mode: String, base: Color) {
             }
             "nebula" -> {
                 val blobs = listOf(
-                    Triple(Color(0xFF8FD6FF), 0.25f, 0.30f), Triple(Color(0xFFB79CFF), 0.70f, 0.40f), Triple(Color(0xFFFFC98A), 0.50f, 0.80f),
+                    Triple(Color(0xFFB88FFF), 0.25f, 0.30f), Triple(Color(0xFFB79CFF), 0.70f, 0.40f), Triple(Color(0xFFB58AFF), 0.50f, 0.80f),
                 )
                 for ((i, b) in blobs.withIndex()) {
                     val cx = (b.second + sin(secs * (0.12f + 0.03f * i)) * 0.12f) * w
@@ -91,7 +91,7 @@ private fun DrawnWallpaper(mode: String, base: Color) {
                 }
             }
             else -> drawCircle(
-                Brush.radialGradient(listOf(Color(0xFF14244A), Color.Transparent), center = Offset(w * 0.8f, -h * 0.05f), radius = h * 1.0f),
+                Brush.radialGradient(listOf(Color(0xFF28144A), Color.Transparent), center = Offset(w * 0.8f, -h * 0.05f), radius = h * 1.0f),
                 radius = h * 1.0f, center = Offset(w * 0.8f, -h * 0.05f),
             )
         }
@@ -101,7 +101,7 @@ private fun DrawnWallpaper(mode: String, base: Color) {
         for (s in stars) {
             val x = (((s.x * w - secs * speeds[s.layer] * 2f) % w) + w) % w
             val a = (0.35f + 0.55f * (0.5f + 0.5f * sin(secs * 1.4f + s.phase))) * (0.5f + 0.25f * s.layer)
-            drawCircle(Color(0xFFCFE9FF).copy(alpha = a.coerceIn(0f, 1f)), radii[s.layer], Offset(x, s.y * h))
+            drawCircle(Color(0xFFE1CFFF).copy(alpha = a.coerceIn(0f, 1f)), radii[s.layer], Offset(x, s.y * h))
         }
     }
     @Suppress("UNUSED_EXPRESSION") PI

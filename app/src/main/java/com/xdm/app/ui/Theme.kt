@@ -14,17 +14,17 @@ import com.xdm.app.R
 
 /** Comet is dark everywhere, like a comet against the night sky. */
 private val Space = darkColorScheme(
-    primary = Color(0xFF8FD6FF), onPrimary = Color(0xFF00233A),
-    primaryContainer = Color(0xFF13344C), onPrimaryContainer = Color(0xFFD2EDFF),
-    secondary = Color(0xFFFFC98A), onSecondary = Color(0xFF3A2100),
-    tertiary = Color(0xFFB9C3FF), onTertiary = Color(0xFF101A52),
-    background = Color(0xFF070A11), onBackground = Color(0xFFE7EBF3),
-    surface = Color(0xFF070A11), onSurface = Color(0xFFE7EBF3),
-    surfaceVariant = Color(0xFF141A28), onSurfaceVariant = Color(0xFF8C98B0),
-    surfaceContainerLowest = Color(0xFF04060B), surfaceContainerLow = Color(0xFF0B0F18),
-    surfaceContainer = Color(0xFF101521), surfaceContainerHigh = Color(0xFF161C2B),
-    surfaceContainerHighest = Color(0xFF1D2436),
-    outline = Color(0xFF2C3650), outlineVariant = Color(0xFF1A2133),
+    primary = Color(0xFFB88FFF), onPrimary = Color(0xFF15003A),
+    primaryContainer = Color(0xFF28134C), onPrimaryContainer = Color(0xFFE2D2FF),
+    secondary = Color(0xFFB58AFF), onSecondary = Color(0xFF3A2100),
+    tertiary = Color(0xFFD3B9FF), onTertiary = Color(0xFF281052),
+    background = Color(0xFF0B0711), onBackground = Color(0xFFEBE7F3),
+    surface = Color(0xFF0B0711), onSurface = Color(0xFFEBE7F3),
+    surfaceVariant = Color(0xFF1B1428), onSurfaceVariant = Color(0xFF998CB0),
+    surfaceContainerLowest = Color(0xFF07040B), surfaceContainerLow = Color(0xFF100B18),
+    surfaceContainer = Color(0xFF161021), surfaceContainerHigh = Color(0xFF1E162B),
+    surfaceContainerHighest = Color(0xFF261D36),
+    outline = Color(0xFF392C50), outlineVariant = Color(0xFF231A33),
     error = Color(0xFFFFB4AB),
 )
 
@@ -74,14 +74,14 @@ private fun typography(): Typography {
 
 /** Highlight colours to choose from. Comet stays dark whichever is picked. */
 val accentChoices = linkedMapOf(
-    "space" to Color(0xFF8FD6FF), "amber" to Color(0xFFFFC98A), "violet" to Color(0xFFB79CFF),
+    "space" to Color(0xFFB88FFF), "amber" to Color(0xFFB58AFF), "violet" to Color(0xFFB79CFF),
     "mint" to Color(0xFF7EE0B0), "rose" to Color(0xFFFF9AA8),
 )
 
 private fun accented(name: String) = accentChoices[name].let { a ->
     if (a == null || name == "space") Space else Space.copy(
-        primary = a, onPrimary = Color(0xFF041018),
-        primaryContainer = lerp(Color(0xFF101521), a, 0.28f), onPrimaryContainer = lerp(a, Color.White, 0.6f),
+        primary = a, onPrimary = Color(0xFF0B0418),
+        primaryContainer = lerp(Color(0xFF161021), a, 0.28f), onPrimaryContainer = lerp(a, Color.White, 0.6f),
     )
 }
 
@@ -95,10 +95,10 @@ fun CometTheme(incognito: Boolean = false, content: @Composable () -> Unit) {
 }
 
 private val tilePalette = listOf(
-    Color(0xFF3E6FB0), Color(0xFF8A5CC2), Color(0xFF2F8C86),
-    Color(0xFFB0643E), Color(0xFF5C6BC2), Color(0xFF9C4A6E), Color(0xFF4C8A5A),
+    Color(0xFF683EB0), Color(0xFF8A5CC2), Color(0xFF512F8C),
+    Color(0xFFB0643E), Color(0xFF815CC2), Color(0xFF9C4A6E), Color(0xFF4C8A5A),
 )
 
 /** A steady colour for a site tile, picked from its name so it never changes. */
 fun tileColor(seed: String): Color =
-    tilePalette[(seed.lowercase().hashCode() and 0x7fffffff) % tilePalette.size]
+    tilePalette[(seed.lowercase().hashCode() and 0x7fFFFFFF) % tilePalette.size]

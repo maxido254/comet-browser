@@ -165,7 +165,7 @@ private fun Splash(onDone: () -> Unit) {
         delay(1900)
         onDone()
     }
-    Box(Modifier.fillMaxSize().background(Color(0xFF070A11)).systemBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B0711)).systemBarsPadding()) {
         Column(
             Modifier.align(Alignment.Center).alpha(alpha),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -177,11 +177,11 @@ private fun Splash(onDone: () -> Unit) {
                 modifier = Modifier.width(190.dp),
             )
             Spacer(Modifier.height(14.dp))
-            Text("Comet", color = Color(0xFFE7EBF3), fontSize = 34.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
+            Text("Comet", color = Color(0xFFEBE7F3), fontSize = 34.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
         }
         Text(
             SPLASH_CREDIT,
-            color = Color(0xFF6F7B94),
+            color = Color(0xFF7D6F94),
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp).alpha(alpha),
