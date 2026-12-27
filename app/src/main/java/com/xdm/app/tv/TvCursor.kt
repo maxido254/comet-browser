@@ -30,8 +30,8 @@ class TvCursor(private val activity: Activity, private val web: () -> WebView?) 
     private var step = 14f
     private var held = 0L
     private val dot = object : View(activity) {
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8FD6FF.toInt() }
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF070A11.toInt(); style = Paint.Style.STROKE; strokeWidth = 4f }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB794FF.toInt() }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A0614.toInt(); style = Paint.Style.STROKE; strokeWidth = 4f }
         override fun onDraw(c: Canvas) { c.drawCircle(x, y, 16f, fill); c.drawCircle(x, y, 16f, ring) }
     }
 

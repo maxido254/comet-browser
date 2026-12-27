@@ -12,34 +12,34 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.xdm.app.R
 
-/** Comet is dark everywhere, like a comet against the night sky. */
+/** Comet is purple and dark, like a comet against a violet night sky. */
 private val Space = darkColorScheme(
-    primary = Color(0xFF8FD6FF), onPrimary = Color(0xFF00233A),
-    primaryContainer = Color(0xFF13344C), onPrimaryContainer = Color(0xFFD2EDFF),
-    secondary = Color(0xFFFFC98A), onSecondary = Color(0xFF3A2100),
-    tertiary = Color(0xFFB9C3FF), onTertiary = Color(0xFF101A52),
-    background = Color(0xFF070A11), onBackground = Color(0xFFE7EBF3),
-    surface = Color(0xFF070A11), onSurface = Color(0xFFE7EBF3),
-    surfaceVariant = Color(0xFF141A28), onSurfaceVariant = Color(0xFF8C98B0),
-    surfaceContainerLowest = Color(0xFF04060B), surfaceContainerLow = Color(0xFF0B0F18),
-    surfaceContainer = Color(0xFF101521), surfaceContainerHigh = Color(0xFF161C2B),
-    surfaceContainerHighest = Color(0xFF1D2436),
-    outline = Color(0xFF2C3650), outlineVariant = Color(0xFF1A2133),
+    primary = Color(0xFFB794FF), onPrimary = Color(0xFF260A5C),
+    primaryContainer = Color(0xFF3B2478), onPrimaryContainer = Color(0xFFEADDFF),
+    secondary = Color(0xFFD7B8FF), onSecondary = Color(0xFF2E1058),
+    tertiary = Color(0xFFF0A8FF), onTertiary = Color(0xFF3B0A52),
+    background = Color(0xFF0A0614), onBackground = Color(0xFFEDE7F8),
+    surface = Color(0xFF0A0614), onSurface = Color(0xFFEDE7F8),
+    surfaceVariant = Color(0xFF1C1432), onSurfaceVariant = Color(0xFF9D90BC),
+    surfaceContainerLowest = Color(0xFF06030E), surfaceContainerLow = Color(0xFF100A1E),
+    surfaceContainer = Color(0xFF160F29), surfaceContainerHigh = Color(0xFF1E1535),
+    surfaceContainerHighest = Color(0xFF281D44),
+    outline = Color(0xFF45386A), outlineVariant = Color(0xFF261C40),
     error = Color(0xFFFFB4AB),
 )
 
-/** Slightly purple, used while an incognito tab is open. */
+/** A quieter, greyer violet, used while an incognito tab is open so it still looks different. */
 private val Incognito = darkColorScheme(
-    primary = Color(0xFFB9A6FF), onPrimary = Color(0xFF1B0F3A),
-    primaryContainer = Color(0xFF30235A), onPrimaryContainer = Color(0xFFE6DCFF),
-    secondary = Color(0xFFCBB8FF), onSecondary = Color(0xFF1B0F3A),
-    background = Color(0xFF0B0814), onBackground = Color(0xFFE9E4F5),
-    surface = Color(0xFF0B0814), onSurface = Color(0xFFE9E4F5),
-    surfaceVariant = Color(0xFF1A1428), onSurfaceVariant = Color(0xFFA99FC4),
-    surfaceContainerLowest = Color(0xFF070510), surfaceContainerLow = Color(0xFF110C1E),
-    surfaceContainer = Color(0xFF171128), surfaceContainerHigh = Color(0xFF1E1733),
-    surfaceContainerHighest = Color(0xFF261D40),
-    outline = Color(0xFF42385F), outlineVariant = Color(0xFF261E3D),
+    primary = Color(0xFFCFC6E6), onPrimary = Color(0xFF1B1530),
+    primaryContainer = Color(0xFF2E2745), onPrimaryContainer = Color(0xFFE9E3F7),
+    secondary = Color(0xFFBDB3D6), onSecondary = Color(0xFF1B1530),
+    background = Color(0xFF050409), onBackground = Color(0xFFE6E2EE),
+    surface = Color(0xFF050409), onSurface = Color(0xFFE6E2EE),
+    surfaceVariant = Color(0xFF15121F), onSurfaceVariant = Color(0xFF9A93AD),
+    surfaceContainerLowest = Color(0xFF020205), surfaceContainerLow = Color(0xFF0B0911),
+    surfaceContainer = Color(0xFF110E19), surfaceContainerHigh = Color(0xFF181423),
+    surfaceContainerHighest = Color(0xFF201B2D),
+    outline = Color(0xFF3A3450), outlineVariant = Color(0xFF211D30),
     error = Color(0xFFFFB4AB),
 )
 
@@ -72,16 +72,16 @@ private fun typography(): Typography {
     )
 }
 
-/** Highlight colours to choose from. Comet stays dark whichever is picked. */
+/** Highlight colours to choose from (all purple-family). Comet stays dark whichever is picked. */
 val accentChoices = linkedMapOf(
-    "space" to Color(0xFF8FD6FF), "amber" to Color(0xFFFFC98A), "violet" to Color(0xFFB79CFF),
-    "mint" to Color(0xFF7EE0B0), "rose" to Color(0xFFFF9AA8),
+    "space" to Color(0xFFB794FF), "amber" to Color(0xFFE6A0FF), "violet" to Color(0xFF9B7BFF),
+    "mint" to Color(0xFF7F8CFF), "rose" to Color(0xFFFF8AD0),
 )
 
 private fun accented(name: String) = accentChoices[name].let { a ->
     if (a == null || name == "space") Space else Space.copy(
-        primary = a, onPrimary = Color(0xFF041018),
-        primaryContainer = lerp(Color(0xFF101521), a, 0.28f), onPrimaryContainer = lerp(a, Color.White, 0.6f),
+        primary = a, onPrimary = Color(0xFF1A0B3B),
+        primaryContainer = lerp(Color(0xFF160F29), a, 0.28f), onPrimaryContainer = lerp(a, Color.White, 0.6f),
     )
 }
 

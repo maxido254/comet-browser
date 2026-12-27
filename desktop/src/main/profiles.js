@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { JsonStore } = require('./store');
 const { Vault } = require('./vault');
 
-const COLORS = ['#8FD6FF', '#FFC98A', '#B79CFF', '#7EE0B0', '#FF9AA8', '#F2E394'];
+const COLORS = ['#C18FFF', '#E6A0FF', '#9B7BFF', '#7F8CFF', '#FF8AD0', '#D2B8FF'];
 const DEFAULT_SHORTCUTS = [
   { title: 'YouTube', url: 'https://www.youtube.com/' },
   { title: 'Reddit', url: 'https://www.reddit.com/' },
