@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -578,8 +579,21 @@ private fun RowScope.BarButton(label: String, enabled: Boolean = true, onClick: 
 @Composable
 private fun WebHost(tab: BrowserTab) {
     AndroidView(
-        factory = { FrameLayout(it) },
-        update = { container ->
+        factory = { c ->
+            SwipeRefreshLayout(c).apply {
+                val frame = FrameLayout(c)
+                addView(frame)
+                tag = frame
+            }
+        },
+        update = { pull ->
+            val container = pull.tag as FrameLayout
+            // Only pull when the page is already at its top.
+            pull.setOnChildScrollUpCallback { _, _ -> !tab.hasWeb || tab.isStart || tab.web.scrollY > 0 }
+            pull.setOnRefreshListener {
+                tab.web.reload()
+                pull.postDelayed({ pull.isRefreshing = false }, 800)
+            }
             if (tab.isStart && !tab.hasWeb) {
                 // A home-screen tab has no page yet, so there is nothing to attach.
                 container.removeAllViews()
@@ -592,7 +606,7 @@ private fun WebHost(tab: BrowserTab) {
                 )
             }
         },
-        onRelease = { it.removeAllViews() },
+        onRelease = { (it.tag as FrameLayout).removeAllViews() },
         modifier = Modifier.fillMaxSize(),
     )
 }
