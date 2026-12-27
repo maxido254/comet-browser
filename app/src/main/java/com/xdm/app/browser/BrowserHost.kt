@@ -165,7 +165,7 @@ class BrowserHost(val activity: ComponentActivity) {
         if (!background) currentIndex = tabs.lastIndex
         if (incognito && !tab.isolated && !warnedNoIsolation) {
             warnedNoIsolation = true
-            Toast.makeText(activity, "History is not saved.", Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, "Incognito: Comet won\u2019t save your history, cookies or passwords.", Toast.LENGTH_LONG).show()
         }
         when {
             input.isNullOrBlank() -> tab.showStart()
@@ -243,7 +243,7 @@ class BrowserHost(val activity: ComponentActivity) {
         tabs[i] = fresh
         dead.destroy()
         if (address.startsWith("http")) fresh.load(address) else fresh.showStart()
-        Toast.makeText(activity, "A page stopped working and was reloaded.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "That page ran into a problem, so Comet reloaded it.", Toast.LENGTH_SHORT).show()
     }
 
     /** Removes cookies, site storage, cache and history. Used by "Clear data when Comet closes". */
@@ -311,7 +311,7 @@ class BrowserHost(val activity: ComponentActivity) {
         } catch (_: Exception) {
             fileCallback = null
             callback.onReceiveValue(null)
-            Toast.makeText(activity, "No file picker available", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "Couldn\u2019t open your files. Please try again.", Toast.LENGTH_SHORT).show()
         }
         return true
     }

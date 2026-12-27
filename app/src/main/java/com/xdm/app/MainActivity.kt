@@ -406,6 +406,7 @@ private fun BrowserPage(
                 onTabs = onTabs,
                 loading = tab.progress < 100,
                 onReload = if (tab.isStart) null else ({ tab.reloadOrStop() }),
+                notSecure = tab.url.startsWith("http://", true),
             )
             if (tab.progress < 100) {
                 LinearProgressIndicator(
@@ -661,17 +662,17 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit, onPasswords: () 
 
         item { SectionTitle("Ad blocker") }
         item {
-            SettingSwitch("Block ads and trackers", null, Settings.adBlock) {
+            SettingSwitch("Block ads and trackers", "Pages load faster and use less data", Settings.adBlock) {
                 Settings.adBlock = it; Settings.save()
             }
         }
         item {
-            SettingSwitch("Hide leftover ad boxes", null, Settings.cosmetic) {
+            SettingSwitch("Hide leftover ad boxes", "Tidies up the empty gaps ads leave behind", Settings.cosmetic) {
                 Settings.cosmetic = it; Settings.save()
             }
         }
         item {
-            SettingSwitch("Update filter lists automatically", null, Settings.autoUpdateLists) {
+            SettingSwitch("Keep the blocker up to date", "Refreshes its lists every few days", Settings.autoUpdateLists) {
                 Settings.autoUpdateLists = it; Settings.save()
             }
         }
@@ -701,12 +702,33 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit, onPasswords: () 
 
         item { SectionTitle("Home screen") }
         item {
-            SettingSwitch("Top stories", null, Settings.newsOn) {
+            SettingSwitch("Top stories", "Show the news on your home screen", Settings.newsOn) {
                 Settings.newsOn = it; Settings.save()
             }
         }
 
         item { SectionTitle("Browsing") }
+        item {
+            val ctxB = LocalContext.current
+            val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+            OutlinedButton(
+                onClick = {
+                    try {
+                        val rm = if (Build.VERSION.SDK_INT >= 29) ctxB.getSystemService(android.app.role.RoleManager::class.java) else null
+                        if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER) &&
+                            !rm.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER)
+                        ) {
+                            roleLauncher.launch(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_BROWSER))
+                        } else {
+                            ctxB.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                        }
+                    } catch (_: Exception) {
+                        android.widget.Toast.makeText(ctxB, "Open Android settings and look for Default apps.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Make Comet my default browser") }
+        }
         item {
             var zoom by remember { mutableFloatStateOf(Settings.textZoom.toFloat()) }
             Column {
@@ -724,33 +746,33 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit, onPasswords: () 
             }
         }
         item {
-            SettingSwitch("Dark pages", null, Settings.darkPages) {
+            SettingSwitch("Dark pages", "Turns websites dark when they can be", Settings.darkPages) {
                 Settings.darkPages = it; Settings.save(); host.applyDarkToAll()
             }
         }
         item {
-            SettingSwitch("Upgrade to https", null, Settings.httpsUpgrade) {
+            SettingSwitch("Use secure sites when possible", "Switches to the https version whenever a site has one", Settings.httpsUpgrade) {
                 Settings.httpsUpgrade = it; Settings.save()
             }
         }
 
         item {
-            SettingSwitch("Remove tracking from links", null, Settings.stripTracking) {
+            SettingSwitch("Clean tracking out of links", "Removes the extra bits sites add to follow you", Settings.stripTracking) {
                 Settings.stripTracking = it; Settings.save()
             }
         }
         item {
-            SettingSwitch("Ask sites not to track me", null, Settings.gpc) {
+            SettingSwitch("Ask sites not to track me", "Sends a \u201cplease don\u2019t track or sell my data\u201d signal", Settings.gpc) {
                 Settings.gpc = it; Settings.save()
             }
         }
         item {
-            SettingSwitch("Clear cookies, site data and history when Comet closes", null, Settings.clearOnExit) {
+            SettingSwitch("Start fresh every time", "Clears cookies, site data and history when you close Comet", Settings.clearOnExit) {
                 Settings.clearOnExit = it; Settings.save()
             }
         }
         item {
-            SettingSwitch("Block third-party cookies", null, Settings.blockThirdParty) {
+            SettingSwitch("Block third-party cookies", "Stops ads and widgets on other sites from following you", Settings.blockThirdParty) {
                 Settings.blockThirdParty = it; Settings.save(); host.applyPrivacyToAll()
             }
         }
@@ -794,8 +816,8 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit, onPasswords: () 
         item { SectionTitle("Downloads") }
         item {
             SettingSwitch(
-                "Auto-tune connections",
-                null,
+                "Pick the best speed for me",
+                "Comet chooses how many connections each download uses",
                 Settings.autoTune,
             ) { Settings.autoTune = it; Settings.save() }
         }
@@ -816,13 +838,13 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit, onPasswords: () 
         item {
             val bgCtx = LocalContext.current
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Keep downloading in the background", modifier = Modifier.weight(1f))
+                Text("Keep downloading when I use other apps", modifier = Modifier.weight(1f))
                 TextButton(onClick = { Background.openExemption(bgCtx) }) { Text("Allow") }
             }
         }
         item {
             Column {
-                Text("Connections per download: ${connections.toInt()}")
+                Text("Connections per download: ${connections.toInt()} (more is faster, up to a point)")
                 Slider(
                     value = connections,
                     onValueChange = { connections = it },
@@ -904,7 +926,7 @@ private fun DownloadsPage(torrents: Boolean, onBack: () -> Unit) {
                 OutlinedTextField(
                     value = link,
                     onValueChange = { link = it },
-                    label = { Text(if (torrents) "Magnet link" else "Paste a link") },
+                    label = { Text(if (torrents) "Paste a magnet link" else "Paste a link to download") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -949,11 +971,11 @@ private fun DownloadRow(item: DownloadHub.Item) {
             val left = if (item.etaSec >= 0) " \u00b7 " + Notifier.formatEta(item.etaSec) else ""
             Text(
                 when (item.state) {
-                    DownloadHub.State.QUEUED -> "Waiting"
+                    DownloadHub.State.QUEUED -> "Waiting for its turn"
                     DownloadHub.State.PAUSED -> "Paused \u00b7 ${size(item.done)} of ${size(item.total)}"
                     DownloadHub.State.SAVING -> "Saving\u2026"
                     DownloadHub.State.DONE -> size(item.total)
-                    DownloadHub.State.FAILED -> "Stopped"
+                    DownloadHub.State.FAILED -> "Couldn\u2019t finish"
                     else -> "${size(item.done)} of ${size(item.total)} \u00b7 ${size(item.speed)}/s$left$peers"
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -979,7 +1001,7 @@ private fun DownloadRow(item: DownloadHub.Item) {
                                             .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     )
                                 } catch (_: Exception) {
-                                    android.widget.Toast.makeText(ctx, "No app can open this file", android.widget.Toast.LENGTH_SHORT).show()
+                                    android.widget.Toast.makeText(ctx, "There\u2019s no app on this phone that can open this file", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }) { Text("Open") }
                         }

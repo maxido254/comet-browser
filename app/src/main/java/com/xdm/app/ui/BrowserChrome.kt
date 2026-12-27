@@ -71,6 +71,7 @@ fun AddressBar(
     onTabs: () -> Unit,
     loading: Boolean = false,
     onReload: (() -> Unit)? = null,
+    notSecure: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(26.dp)
@@ -96,6 +97,10 @@ fun AddressBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!editing && notSecure && display.isNotEmpty()) {
+                Text("Not secure", color = cs.error, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
+            }
             BasicTextField(
                 value = if (editing) field else TextFieldValue(display),
                 onValueChange = onField,
@@ -104,8 +109,9 @@ fun AddressBar(
                 cursorBrush = SolidColor(cs.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, keyboardType = KeyboardType.Uri),
                 keyboardActions = KeyboardActions(onGo = { onGo() }),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) },
+                modifier = Modifier.weight(1f).onFocusChanged { onFocus(it.isFocused) },
             )
+            }
         }
         if (onReload != null && !editing) {
             IconTap(onClick = onReload) {

@@ -156,7 +156,7 @@ object DownloadHub {
                 } ?: throw IOException("Cannot open the file")
                 addTorrentBytes(bytes)
             } catch (e: Exception) {
-                addFailed("Torrent file", e.message ?: "Could not read the torrent file")
+                addFailed("Torrent file", Friendly.explain(e))
             }
         }
     }
@@ -181,7 +181,7 @@ object DownloadHub {
                 }
                 addTorrentBytes(bytes, incognito)
             } catch (e: Exception) {
-                addFailed(guessName(url), e.message ?: "Could not fetch the torrent file")
+                addFailed(guessName(url), Friendly.explain(e))
             }
         }
     }
@@ -327,7 +327,7 @@ object DownloadHub {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                update(item.id) { it.copy(state = State.FAILED, speed = 0, etaSec = -1, error = e.message) }
+                update(item.id) { it.copy(state = State.FAILED, speed = 0, etaSec = -1, error = Friendly.explain(e)) }
             } finally {
                 smooth.remove(item.id)
                 synchronized(this@DownloadHub) { if (jobs[item.id] === self) jobs.remove(item.id) }
