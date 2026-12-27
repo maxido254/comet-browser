@@ -202,6 +202,7 @@ class Aria extends EventEmitter {
       list.push(m);
     }
     this.items = new Map(list.map((x) => [x.gid, x]));
+    for (const x of list) if ((x.status === 'complete' || x.status === 'error') && !(this.doneAt || (this.doneAt = new Map())).has(x.gid)) this.doneAt.set(x.gid, Date.now());
     for (const x of list) { const m = this.meta.get(x.gid); if (m && m.cookieFile && (x.status === 'complete' || x.status === 'error')) { try { fs.rmSync(m.cookieFile, { force: true }); } catch (_) { /* ignore */ } m.cookieFile = null; } }
     this.emit('update', list);
   }
@@ -216,7 +217,10 @@ class Aria extends EventEmitter {
     try { await this.rpc('aria2.removeDownloadResult', [gid]); } catch (_) { /* none */ }
     if (deleteFiles && it && it.path) { try { fs.rmSync(it.path, { force: true }); fs.rmSync(it.path + '.aria2', { force: true }); } catch (_) { /* ignore */ } }
   }
-  async clearFinished() { await this.rpc('aria2.purgeDownloadResult'); }
+  async clearFinished(since = 0) {
+    if (!since) return this.rpc('aria2.purgeDownloadResult');
+    for (const [gid, at] of this.doneAt || []) if (at >= since) { try { await this.rpc('aria2.removeDownloadResult', [gid]); } catch (_) { /* already gone */ } this.doneAt.delete(gid); }
+  }
   sweepCookies() { try { fs.rmSync(path.join(this.dataDir, 'cookies'), { recursive: true, force: true }); } catch (_) { /* ignore */ } }
   async stop() {
     this.stopping = true;

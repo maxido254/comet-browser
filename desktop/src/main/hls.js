@@ -89,7 +89,7 @@ class Hls extends EventEmitter {
     return id;
   }
   tick() { if (!this.timer) this.timer = setInterval(() => { this.emit('update'); if (![...this.items.values()].some((i) => i.pub.status === 'active')) { clearInterval(this.timer); this.timer = null; } }, 1000); }
-  push() { this.emit('update'); }
+  push() { for (const it of this.items.values()) if ((it.pub.status === 'complete' || it.pub.status === 'error') && !it.pub.finished) it.pub.finished = Date.now(); this.emit('update'); }
   async run(it) {
     const p = it.pub; const ctl = new AbortController(); it.ctl = ctl;
     p.status = 'active'; p.error = '';
@@ -154,6 +154,6 @@ class Hls extends EventEmitter {
   pause(id) { const it = this.items.get(id); if (it && it.pub.status === 'active') { it.pub.status = 'paused'; it.ctl.abort(); } }
   resume(id) { const it = this.items.get(id); if (it && (it.pub.status === 'paused' || it.pub.status === 'error')) { it.pub.done = 0; this.run(it); this.tick(); } }
   remove(id) { const it = this.items.get(id); if (!it) return; if (it.pub.status === 'active') { it.pub.status = 'removed'; it.ctl.abort(); } this.items.delete(id); this.push(); }
-  clearFinished() { for (const [id, it] of this.items) if (it.pub.status === 'complete' || it.pub.status === 'error') this.items.delete(id); this.push(); }
+  clearFinished(since = 0) { for (const [id, it] of this.items) if ((it.pub.status === 'complete' || it.pub.status === 'error') && (!since || it.pub.finished >= since)) this.items.delete(id); this.push(); }
 }
 module.exports = { Hls, parseMaster, parseMedia, ffmpegPath };
