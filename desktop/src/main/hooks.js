@@ -62,6 +62,7 @@ class Hooks {
     } catch (_) { /* offline: keep what we have */ }
   }
   attach(ses) {
+    require('./cookietimes').watch(ses);
     ses.webRequest.onBeforeRequest((d, cb) => {
       try {
         const st = this.getSettings();

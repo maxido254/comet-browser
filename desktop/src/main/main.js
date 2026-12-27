@@ -735,7 +735,8 @@ function registerIpc() {
     const since = hours ? Date.now() - hours * 3600000 : 0; const done = [];
     if (o.history && lib) { lib.set('history', since ? lib.get('history').filter((h) => h.t < since) : []); done.push('history'); }
     if (o.downloads) { try { hls.clearFinished(since); await aria.clearFinished(since); done.push('downloads'); } catch (_) { /* optional */ } }
-    if (o.cookies) { await ctx.ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'] }); await ctx.ses.clearAuthCache(); done.push('cookies'); }
+    if (o.cookies && since) { await require('./cookietimes').clearSince(ctx.ses, since); done.push('cookies'); }
+    else if (o.cookies) { await ctx.ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'] }); await ctx.ses.clearAuthCache(); done.push('cookies'); }
     if (o.cache) { await ctx.ses.clearCache(); done.push('cache'); }
     if (o.passwords && lib) { const v = vaultOf(ctx); if (v && v.ready()) { for (const it of v.list()) v.remove(it.id); done.push('passwords'); } else throw new Error('Unlock your passwords first, then try again.'); }
     for (const c of ctxs.values()) pushState(c);

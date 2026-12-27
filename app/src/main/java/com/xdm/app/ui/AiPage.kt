@@ -229,7 +229,7 @@ private fun LocalSetup() {
             OutlinedButton(onClick = { LocalAi.delete() }, enabled = !LocalAi.busy) { Text("Remove from this phone") }
         } else {
             Text(
-                "Comet AI works offline after the download.",
+                "Download it once, then chat without internet.",
                 fontSize = 15.sp,
             )
             ChoiceCard("Small", "550 MB", "Faster, uses less data", !big, !LocalAi.busy) { big = false }
@@ -282,7 +282,7 @@ private fun EmptyState(onPhoto: () -> Unit, onPrompt: (String) -> Unit) {
         CometIcon(Ic.SPARKLE, cs.primary, 44.dp, filled = true)
         Text("Ask Comet AI", fontSize = 26.sp, fontWeight = FontWeight.Medium)
         Text(
-            "Ask me anything.",
+            "Type a question, or pick one below.",
             color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
@@ -437,7 +437,7 @@ fun formatAnswer(src: String): AnnotatedString = buildAnnotatedString {
 private fun addHomeShortcut(ctx: android.content.Context) {
     val ok = androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)
     if (!ok) {
-        Toast.makeText(ctx, "This phone's launcher can't add shortcuts from here", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "Your home screen app doesn't let Comet add this shortcut", Toast.LENGTH_LONG).show()
         return
     }
     val intent = android.content.Intent(ctx, com.xdm.app.MainActivity::class.java)
@@ -458,7 +458,7 @@ private fun HistoryDialog(onClose: () -> Unit) {
         title = { Text("Previous chats") },
         text = {
             if (com.xdm.app.ai.ChatStore.chats.isEmpty()) {
-                Text("No saved chats yet.")
+                Text("No chats yet.")
             } else {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                     items(com.xdm.app.ai.ChatStore.chats.toList(), key = { it.id }) { c ->

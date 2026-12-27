@@ -67,7 +67,7 @@ async function draw() {
   const clr = h('div', { class: 'card' },
     h('div', { class: 'line' }, h('div', { class: 'grow' }, 'Time range'), rng),
     h('div', { style: 'padding:8px 0' }, chk('history', 'Browsing history', true), chk('downloads', 'Download list (your files stay)', false), chk('cookies', 'Cookies and site data', true), chk('cache', 'Saved pages and images', true), chk('passwords', 'Saved passwords', false)),
-    h('div', { class: 'small dim' }, 'Cookies, site data and saved pages are always cleared for all time, because they don\u2019t keep a date.'),
+    h('div', { class: 'small dim' }, 'With a shorter time range, only cookies first set in that time are removed. Other site data is cleared only with All time. Saved pages are always cleared in full.'),
     h('div', { class: 'line' }, h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: async () => {
       const o = { range: rng.value }; for (const k of Object.keys(boxes)) o[k] = boxes[k].checked;
       if (o.passwords && !confirm('Delete every saved password? This can\u2019t be undone.')) return;
