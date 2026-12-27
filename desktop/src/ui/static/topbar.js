@@ -151,3 +151,6 @@ C.on('state', (s) => {
   document.title = s.kind;
 });
 C.invoke('ui:ready');
+
+$('#lk').style.cursor = 'pointer';
+$('#lk').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); C.invoke('menu:site', r.left, r.bottom); };

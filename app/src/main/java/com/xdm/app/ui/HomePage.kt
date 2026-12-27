@@ -196,7 +196,7 @@ fun HomePage(
                         Text("Loading stories…", color = cs.onSurfaceVariant)
                     } else {
                         Column {
-                            Text("Can't load stories right now.", color = cs.onSurfaceVariant)
+                            Text("Stories aren't loading. Check your internet and try again.", color = cs.onSurfaceVariant)
                             TextButton(onClick = { News.load(Settings.newsFeed, true) }) { Text("Try again") }
                         }
                     }

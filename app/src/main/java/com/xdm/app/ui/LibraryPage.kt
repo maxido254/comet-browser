@@ -76,7 +76,7 @@ fun LibraryPage(initialTab: Int, onOpen: (String) -> Unit, onBack: () -> Unit) {
         if (entries.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    if (tab == 0) "No bookmarks yet. Open a page, then choose Bookmark in the menu."
+                    if (tab == 0) "No bookmarks yet. Open a page, open the menu and tap Bookmark."
                     else "Nothing here yet. Pages you visit in normal tabs show up here.",
                     color = cs.onSurfaceVariant,
                     textAlign = TextAlign.Center,

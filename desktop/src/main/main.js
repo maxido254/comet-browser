@@ -923,6 +923,19 @@ function registerIpc() {
     ];
     Menu.buildFromTemplate(tpl).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
   });
+  handle('menu:site', async (ctx, e, x, y) => {
+    const wc = ctx.active && ctx.active.view.webContents; if (!wc) return;
+    let u; try { u = new URL(wc.getURL()); } catch (_) { return; }
+    if (!/^https?:$/.test(u.protocol)) return;
+    const n = (await wc.session.cookies.get({ url: u.href })).length;
+    Menu.buildFromTemplate([
+      { label: u.hostname, enabled: false },
+      { label: u.protocol === 'https:' ? 'Connection is encrypted' : 'Not secure: don\u2019t enter passwords or card details', enabled: false },
+      { label: n === 1 ? '1 cookie for this page' : n + ' cookies for this page', enabled: false },
+      { type: 'separator' },
+      { label: 'Clear this site\u2019s data and reload', click: async () => { await wc.session.clearStorageData({ origin: u.origin }); if (!wc.isDestroyed()) wc.reload(); } },
+    ]).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
+  });
   handle('menu:shield', (ctx, e, x, y) => {
     const n = ctx.active ? ctx.active.blocked : 0;
     Menu.buildFromTemplate([

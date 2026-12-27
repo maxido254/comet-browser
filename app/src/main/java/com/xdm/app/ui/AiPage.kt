@@ -141,7 +141,7 @@ fun AiPage(autoPick: Boolean, onPickConsumed: () -> Unit, onBack: () -> Unit) {
                             onClick = { menu = false; addHomeShortcut(ctx) },
                         )
                         androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("AI model settings") },
+                            text = { Text("Choose your AI") },
                             onClick = { menu = false; setupDone = false },
                         )
                     }
