@@ -1,0 +1,27 @@
+name: Apply patch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [patches/apply.py, .github/workflows/apply-patch.yml]
+permissions:
+  contents: write
+  actions: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          [ -f patches/apply.py ] || exit 0
+          python3 patches/apply.py
+          node --check desktop/src/main/main.js
+          git rm -q -r patches
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git commit -qam "Apply feature patch"
+          git push
+          gh workflow run build.yml
+          gh workflow run desktop.yml || true
+        env:
+          GH_TOKEN: ${{ github.token }}
