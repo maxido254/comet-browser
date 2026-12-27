@@ -374,6 +374,7 @@ private fun BrowserPage(
         find = { onFinding(true) },
         reader = { tab.readerMode() },
         translate = { tab.translate() },
+        translateHere = { tab.translateHere() },
         shortcut = { Library.toggleShortcut(shortcutTitle(), tab.url) },
         desktop = { tab.useDesktopSite(!tab.desktop) },
         adBlock = {

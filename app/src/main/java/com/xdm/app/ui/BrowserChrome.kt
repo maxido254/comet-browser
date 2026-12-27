@@ -261,6 +261,7 @@ class MenuActions(
     val find: () -> Unit,
     val reader: () -> Unit,
     val translate: () -> Unit,
+    val translateHere: () -> Unit,
     val shortcut: () -> Unit,
     val desktop: () -> Unit,
     val adBlock: () -> Unit,
@@ -337,6 +338,7 @@ fun MenuSheet(visible: Boolean, s: MenuState, a: MenuActions, onDismiss: () -> U
                     MenuRow(Ic.SEARCH, "Find in page", null, enabled = !s.isStart) { act(a.find) }
                     MenuRow(Ic.INFO, "Reader mode", null, enabled = !s.isStart) { act(a.reader) }
                     MenuRow(Ic.SEARCH, "Translate page", null, enabled = !s.isStart) { act(a.translate) }
+                    MenuRow(Ic.SEARCH, "Translate here (sends text to Google)", null, enabled = !s.isStart) { act(a.translateHere) }
                     MenuRow(
                         if (s.shortcut) Ic.CLOSE else Ic.PLUS,
                         if (s.shortcut) "Remove from shortcuts" else "Add to shortcuts",

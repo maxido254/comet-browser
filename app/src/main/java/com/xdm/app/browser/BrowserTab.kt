@@ -610,6 +610,49 @@ class BrowserTab(
         load("https://translate.google.com/translate?sl=auto&tl=" + code + "&u=" + android.net.Uri.encode(url))
     }
 
+    /** Translates the text in place, so signed-in pages work. The page's text is sent to Google. */
+    fun translateHere() {
+        val w = _web ?: return
+        if (!url.startsWith("http")) return
+        val locale = java.util.Locale.getDefault()
+        val code = if (locale.language == "zh") locale.toLanguageTag() else locale.language
+        val page = url
+        w.evaluateJavascript("""(()=>{const skip='script,style,noscript,textarea,input,select,code,pre,[contenteditable],[translate=no]';const w=document.createTreeWalker(document.body,4);const n=[];let t;while((t=w.nextNode())&&n.length<1500){const p=t.parentElement;if(p&&!p.closest(skip)&&/\p{L}/u.test(t.nodeValue)&&p.getClientRects().length)n.push(t);}window.__cometTr=n;return n.map(x=>x.nodeValue.replace(/\s+/g,' ').trim().slice(0,1000));})()""") { raw ->
+            Thread {
+                try {
+                    val text = org.json.JSONArray(raw)
+                    val done = org.json.JSONArray()
+                    var i = 0
+                    while (i < text.length()) {
+                        val part = mutableListOf<String>()
+                        var size = 0
+                        while (i < text.length() && (part.isEmpty() || size + text.getString(i).length < 4000)) {
+                            size += text.getString(i).length
+                            part.add(text.getString(i++))
+                        }
+                        translateBatch(part, code).forEach { done.put(it) }
+                        val js = """(a=>{(window.__cometTr||[]).forEach((n,i)=>{if(a[i])n.nodeValue=n.nodeValue.match(/^\s*/)[0]+a[i]+n.nodeValue.match(/\s*${'$'}/)[0];});})""" + "(" + done.toString() + ")"
+                        w.post { if (_web === w && url == page) w.evaluateJavascript(js, null) }
+                    }
+                } catch (_: Exception) {
+                    w.post { android.widget.Toast.makeText(ctx, "This page could not be translated.", android.widget.Toast.LENGTH_SHORT).show() }
+                }
+            }.start()
+        }
+    }
+
+    private fun translateBatch(lines: List<String>, to: String): List<String> {
+        val c = java.net.URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl=" + to)
+            .openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 15000
+        c.doOutput = true
+        c.outputStream.use { it.write(("q=" + java.net.URLEncoder.encode(lines.joinToString("\n"), "UTF-8")).toByteArray()) }
+        val rows = org.json.JSONArray(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray(0)
+        val out = (0 until rows.length()).joinToString("") { rows.getJSONArray(it).getString(0) }.split("\n")
+        return if (out.size == lines.size) out else lines.map { "" }
+    }
+
     /** Shows only the article. Running it again reloads the normal page. */
     fun readerMode() {
         _web?.evaluateJavascript(READER_JS, null)

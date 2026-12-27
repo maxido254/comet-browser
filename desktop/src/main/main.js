@@ -509,6 +509,7 @@ function contextMenu(ctx, tab, p) {
     { label: 'Save page', enabled: /^https?:/.test(w.getURL()), click: () => w.downloadURL(w.getURL()) },
     { label: 'Print…', click: () => w.print() },
     { label: 'Translate page', enabled: /^https?:/.test(w.getURL()), click: () => { const l = app.getLocale(); newTab(ctx, 'https://translate.google.com/translate?sl=auto&tl=' + encodeURIComponent(l.startsWith('zh') ? l : l.split('-')[0]) + '&u=' + encodeURIComponent(w.getURL())); } },
+    { label: 'Translate here (sends page text to Google)', enabled: /^https?:/.test(w.getURL()), click: () => { const l = app.getLocale(); require('./inpage').translate(w, l.startsWith('zh') ? l : l.split('-')[0]).catch(() => dialog.showMessageBox(ctx.win, { message: 'This page could not be translated.' })); } },
     { label: 'Select all', click: () => w.selectAll() }, { type: 'separator' },
     { label: 'Inspect', click: () => w.inspectElement(p.x, p.y) });
   Menu.buildFromTemplate(tpl).popup({ window: ctx.win });
