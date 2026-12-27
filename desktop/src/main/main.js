@@ -1,6 +1,6 @@
 'use strict';
 const {
-  app, BrowserWindow, WebContentsView, Menu, session, protocol, ipcMain, dialog, shell, safeStorage, net, clipboard, screen, webContents, nativeImage, Notification,
+  app, BrowserWindow, WebContentsView, Menu, session, protocol, ipcMain, dialog, shell, safeStorage, net, clipboard, screen, webContents, nativeImage, Notification, nativeTheme,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -43,12 +43,17 @@ const { Hls } = require('./hls');
 const { Adblock } = require('./adblock');
 const yt = require('./ytblock');
 const { Hooks, siteOf } = require('./hooks');
-const { resolveInput, originOf, displayUrl, ENGINES } = require('./nav');
+const { resolveInput, originOf, displayUrl, SUGGEST_URL } = require('./nav');
+const shortcuts = require('./shortcuts');
+const bookmarks = require('./bookmarks');
+const csv = require('./csv');
+const perms = require('./perms');
+const suggest = require('./suggest');
 const ft = require('./filetypes');
 const webapps = require('./webapps');
 
 const ACCENTS = { space: '#8FD6FF', amber: '#FFC98A', violet: '#B79CFF', mint: '#7EE0B0', rose: '#FF9AA8' };
-const TAB_H = 40; const TOOL_H = 46; const INFO_H = 44; const SIDE_W = 260; const VID_H = 150;
+const TAB_H = 40; const TOOL_H = 46; const INFO_H = 44; const BAR_H = 34; const FIND_H = 42; const SIDE_W = 260; const VID_H = 150;
 let appsStore; let profiles; let settings; let aria; let tor; let hooks; let hls; let adblock;
 const ctxs = new Map(); // window id -> ctx
 const owners = new Map(); // webContents id -> { ctx, role, tab }
@@ -61,9 +66,9 @@ const getSettings = () => settings.data;
 async function askDuplicate({ name, sameUrl }) {
   const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
   const r = await dialog.showMessageBox(w, {
-    type: 'question', buttons: ['Download again (rename)', 'Open the existing file', 'Cancel'], defaultId: 0, cancelId: 2,
-    title: 'Already downloaded', message: sameUrl ? 'You already downloaded this item.' : 'A file with this name is already there.',
-    detail: name + '\n\nDownload it again and Comet will save the new copy with a number added to the name.',
+    type: 'question', buttons: ['Download it again', 'Open the file I have', 'Cancel'], defaultId: 0, cancelId: 2,
+    title: 'Already downloaded', message: sameUrl ? 'You\u2019ve already downloaded this.' : 'A file with this name is already in your folder.',
+    detail: name + '\n\nIf you download it again, the new copy gets a number added to its name so nothing is replaced.',
   });
   return ['again', 'open', 'cancel'][r.response] || 'cancel';
 }
@@ -99,7 +104,32 @@ function serveComet(ses) {
   });
 }
 
-const asked = new Map();
+const permAsking = new Map();
+// The window a page lives in. A profile's windows share one session, so look the page up rather than trusting the session.
+const ctxOfWc = (wc, ses) => { const o = wc && owners.get(wc.id); return (o && o.ctx) || ses.__cometCtx; };
+function sitePermsOf(ctx) {
+  const lib = libOf(ctx);
+  if (lib) { if (!lib.data.sitePerms) lib.data.sitePerms = {}; return lib.data.sitePerms; }
+  return ctx.sitePerms || (ctx.sitePerms = {}); // private windows remember only until the window closes
+}
+function savePerms(ctx) { const lib = libOf(ctx); if (lib) lib.save(); }
+// One question at a time per site, even if the page asks twice (camera and microphone arrive as two requests).
+function askPermission(ctx, origin, names) {
+  const key = ctx.id + '|' + origin + '|' + names.join(',');
+  if (permAsking.has(key)) return permAsking.get(key);
+  const job = (async () => {
+    if (!ctx.win || ctx.win.isDestroyed()) return false;
+    const r = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Allow', 'Block', 'Not now'], defaultId: 2, cancelId: 2,
+      message: `${new URL(origin).host} wants to ${perms.question(names)}.`,
+      detail: ctx.kind === 'normal' ? 'Comet will remember your answer for this site. You can change it any time from the lock icon next to the address.' : 'Comet will remember your answer until you close this window.' });
+    if (r.response === 2) return false;
+    for (const n of names) perms.set(sitePermsOf(ctx), origin, n, r.response === 0 ? 'allow' : 'block');
+    savePerms(ctx);
+    return r.response === 0;
+  })().finally(() => permAsking.delete(key));
+  permAsking.set(key, job);
+  return job;
+}
 const preparedSessions = new WeakSet();
 const seenSessions = new Set();
 function setupSession(ses, ctx) {
@@ -110,16 +140,23 @@ function setupSession(ses, ctx) {
   hooks.attach(ses);
   const ua = ses.__cometCtx.kind === 'tor' ? CHROME_UA : ses.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ comet-browser\/\S+/i, '').replace(/ Comet\/\S+/i, '');
   ses.setUserAgent(ua);
-  ses.setPermissionCheckHandler((wc, perm) => ['fullscreen', 'clipboard-sanitized-write'].includes(perm));
-  ses.setPermissionRequestHandler(async (wc, perm, cb, details) => {
-    if (['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm)) return cb(true);
-    if (ses.__cometCtx.kind === 'tor' || !['media', 'geolocation', 'notifications'].includes(perm)) return cb(false);
-    const origin = originOf(details.requestingUrl || wc.getURL());
-    const key = ses.__cometCtx.id + origin + perm;
-    if (asked.has(key)) return cb(asked.get(key));
-    const label = { media: 'use your camera or microphone', geolocation: 'know your location', notifications: 'show notifications' }[perm];
-    const r = await dialog.showMessageBox(ses.__cometCtx.win, { type: 'question', buttons: ['Allow', 'Block'], defaultId: 1, cancelId: 1, message: `${new URL(origin || 'https://unknown').host} wants to ${label}.` });
-    asked.set(key, r.response === 0); cb(r.response === 0);
+  // Sites may use the camera, microphone, location, notifications and clipboard only after you say yes.
+  // The answer is remembered for that site (see perms.js) and can be changed from the lock icon.
+  ses.setPermissionCheckHandler((wc, perm, requestingOrigin, details) => {
+    if (perms.ALWAYS.has(perm)) return true;
+    const names = perms.namesFor(perm, details); const ctx = ctxOfWc(wc, ses);
+    if (!names || !ctx || ctx.kind === 'tor') return false;
+    return perms.decide(sitePermsOf(ctx), originOf((details && details.requestingUrl) || requestingOrigin || ''), names) === 'allow';
+  });
+  ses.setPermissionRequestHandler((wc, perm, cb, details) => {
+    if (perms.ALWAYS.has(perm)) return cb(true);
+    const names = perms.namesFor(perm, details); const ctx = ctxOfWc(wc, ses);
+    if (!names || !ctx || ctx.kind === 'tor') return cb(false);
+    const origin = originOf((details && details.requestingUrl) || (wc && wc.getURL()) || '');
+    if (!origin) return cb(false);
+    const known = perms.decide(sitePermsOf(ctx), origin, names);
+    if (known !== 'ask') return cb(known === 'allow');
+    askPermission(ctx, origin, names).then(cb, () => cb(false));
   });
   ses.on('will-download', (e, item, wc) => {
     const url = item.getURL();
@@ -138,7 +175,7 @@ function setupSession(ses, ctx) {
         suggested: info.suggested, mime: info.mime, disposition: info.disposition, ask: askDuplicate,
       });
       return gid;
-    })().then(afterAdd).catch((err) => dialog.showErrorBox('Download failed', err.message));
+    })().then(afterAdd).catch((err) => dialog.showErrorBox('We couldn\u2019t start that download', err.message));
   });
 }
 
@@ -149,17 +186,25 @@ function appIconUrl(a) {
   if (!a.icon) return '';
   try { if (!iconCache.has(a.icon)) iconCache.set(a.icon, 'data:image/png;base64,' + fs.readFileSync(a.icon).toString('base64')); return iconCache.get(a.icon); } catch (_) { return ''; }
 }
-function topHeight(ctx) { if (ctx.app) return APP_H; return TAB_H + TOOL_H + (ctx.infobar ? INFO_H : 0); }
+const barOn = (ctx) => ctx.kind === 'normal' && !ctx.app && !!settings.get('bookmarksBar');
+function topHeight(ctx) { if (ctx.app) return APP_H; return TAB_H + TOOL_H + (barOn(ctx) ? BAR_H : 0) + (ctx.infobar ? INFO_H : 0) + (ctx.findOpen ? FIND_H : 0); }
 function layout(ctx) {
   if (!ctx.win || ctx.win.isDestroyed()) return;
   const [w, h] = ctx.win.getContentSize();
-  const top = topHeight(ctx);
-  if (ctx.topbar) ctx.topbar.setBounds({ x: 0, y: 0, width: w, height: top });
-  const left = ctx.sidebarOpen ? SIDE_W : 0;
-  const bottom = ctx.videosOpen ? VID_H : 0;
-  if (ctx.sidebar) ctx.sidebar.setBounds({ x: 0, y: top, width: SIDE_W, height: Math.max(0, h - top - bottom) });
+  // A page that went full screen (a video, a game) gets the whole window and everything of Comet's steps aside.
+  const full = !!(ctx.htmlFull && ctx.active === ctx.htmlFull);
+  const top = full ? 0 : topHeight(ctx);
+  if (ctx.topbar) {
+    ctx.topbar.setVisible(!full);
+    // The suggestion list drops down over the page, so the toolbar view grows while it is open.
+    const grow = ctx.sugH ? TAB_H + TOOL_H + ctx.sugH : 0;
+    ctx.topbar.setBounds({ x: 0, y: 0, width: w, height: Math.max(top, grow) });
+  }
+  const left = !full && ctx.sidebarOpen ? SIDE_W : 0;
+  const bottom = !full && ctx.videosOpen ? VID_H : 0;
+  if (ctx.sidebar) { ctx.sidebar.setVisible(!full && !!ctx.sidebarOpen); ctx.sidebar.setBounds({ x: 0, y: top, width: SIDE_W, height: Math.max(0, h - top - bottom) }); }
   if (ctx.dlpopOn) dlpopLayout(ctx);
-  if (ctx.videos) ctx.videos.setBounds({ x: left, y: Math.max(top, h - bottom), width: Math.max(0, w - left), height: bottom });
+  if (ctx.videos) { ctx.videos.setVisible(!full && !!ctx.videosOpen); ctx.videos.setBounds({ x: left, y: Math.max(top, h - bottom), width: Math.max(0, w - left), height: bottom }); }
   for (const t of ctx.tabs) {
     if (t === ctx.active) t.view.setBounds({ x: left, y: top, width: Math.max(0, w - left), height: Math.max(0, h - top - bottom) });
     else t.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -182,14 +227,46 @@ function profileInfo(ctx) {
 function libOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).lib : null; }
 function vaultOf(ctx) { return ctx.kind === 'normal' ? profiles.data(ctx.profileId).vault : null; }
 
+// ---- saved tabs ----
+// Every normal window writes down its tabs (a moment after each change, and again on quit), so the next start
+// can open them again. All windows are kept, not just the last one touched.
 let sessionRestored = false;
+const MAX_RESTORE = 40;
+const sessionUrl = (t) => {
+  let u = t.pendingUrl || t.url || '';
+  const m = /^comet:\/\/error\?.*[?&]url=([^&]+)/.exec(u); // a page that failed to load: remember the address, not the error page
+  if (m) { try { u = decodeURIComponent(m[1]); } catch (_) { /* keep as is */ } }
+  return u;
+};
+function sessionOf(ctx) {
+  const tabs = []; let active = 0;
+  for (const t of ctx.tabs) {
+    const u = sessionUrl(t);
+    if (!/^(https?:|comet:)/i.test(u) || /^comet:\/\/(torwait|error)/i.test(u)) continue;
+    if (t === ctx.active) active = tabs.length;
+    tabs.push({ url: u, title: String(t.title || '').slice(0, 200), pinned: !!t.pinned });
+  }
+  return { profileId: ctx.profileId, active, tabs };
+}
+function persistSessions(flushNow) {
+  const list = [...ctxs.values()].filter((c) => c.kind === 'normal' && !c.app && !c.closing).map(sessionOf).filter((x) => x.tabs.length);
+  if (!list.length) return; // nothing open: keep the last good copy
+  settings.set('sessions', list);
+  if (flushNow) settings.flush();
+}
 function saveSession(ctx) {
   if (ctx.kind !== 'normal' || ctx.app || ctx.closing || !ctx.tabs.length) return;
   clearTimeout(ctx.sesT);
-  ctx.sesT = setTimeout(() => {
-    if (ctx.closing || !ctx.win || ctx.win.isDestroyed()) return;
-    settings.set('session', { profileId: ctx.profileId, urls: ctx.tabs.map((t) => t.url || 'comet://newtab'), active: Math.max(0, ctx.tabs.indexOf(ctx.active)) });
-  }, 800);
+  ctx.sesT = setTimeout(() => { if (!ctx.closing && ctx.win && !ctx.win.isDestroyed()) persistSessions(false); }, 700);
+}
+// The windows to bring back, oldest format included.
+function savedSessions() {
+  let list = settings.get('sessions');
+  if (!Array.isArray(list)) {
+    const old = settings.get('session'); // earlier versions saved one window as { urls, active }
+    list = old && Array.isArray(old.urls) ? [{ profileId: old.profileId, active: old.active | 0, tabs: old.urls.map((u) => ({ url: u, title: '', pinned: false })) }] : [];
+  }
+  return list.filter((x) => x && Array.isArray(x.tabs) && x.tabs.length && profiles.get(x.profileId)).slice(0, 5);
 }
 function pushState(ctx) {
   if (!ctx.win || ctx.win.isDestroyed() || !ctx.topbar) return;
@@ -198,14 +275,15 @@ function pushState(ctx) {
   const url = a ? a.url : '';
   const state = {
     kind: ctx.kind, platform: process.platform, profile: profileInfo(ctx),
-    tabs: ctx.tabs.map((t) => ({ id: t.id, title: t.title || 'New Tab', loading: t.loading, favicon: t.favicon, active: t === ctx.active })),
+    tabs: ctx.tabs.map((t) => ({ id: t.id, title: t.title || 'New tab', url: displayUrl(t.url), loading: t.loading, favicon: t.favicon, active: t === ctx.active, pinned: !!t.pinned, audible: !!t.audible, muted: !!t.muted, asleep: !!t.discarded })),
     url: displayUrl(url), secure: /^https:/.test(url), internal: /^comet:/.test(url),
     loading: !!(a && a.loading), canBack: !!(a && a.view.webContents.navigationHistory.canGoBack()), canFwd: !!(a && a.view.webContents.navigationHistory.canGoForward()),
     bookmarked: !!(lib && /^https?:/.test(url) && lib.get('bookmarks').some((b) => b.url === url)),
     canBookmark: !!lib, sidebarOpen: !!ctx.sidebarOpen, videoCount: a ? a.videos.length : 0, blocked: a ? a.blocked : 0, shield: !!settings.get('adblock'), infobar: ctx.infobar,
     appIcon: ctx.app ? appIconUrl(ctx.app) : '', appName: ctx.app ? ctx.app.name : '',
     canInstall: ctx.kind === 'normal' && !ctx.app && /^https?:/.test(url) && !installedFor(url),
-    version: VERSION,
+    version: VERSION, zoom: a ? zoomPercent(ctx, a) : 100, bar: barOn(ctx), home: !!settings.get('homeButton'),
+    find: ctx.findOpen ? { ...ctx.findResult } : null, closedTabs: (ctx.closed || []).length,
   };
   ctx.topbar.webContents.send('e:state', state);
   if (ctx.videos) ctx.videos.webContents.send('e:videos', a ? a.videos : []);
@@ -221,24 +299,29 @@ function addHistory(ctx, tab) {
   lib.set('history', h);
 }
 
-function newTab(ctx, input, activate = true, lazy = false) {
+function newTab(ctx, input, activate = true, lazy = false, opts = null) {
   const wc = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, session: ctx.ses, spellcheck: true } });
-  const tab = { id: tabSeq++, view: wc, title: '', url: '', favicon: '', loading: false, videos: [], blocked: 0 };
+  const tab = { id: tabSeq++, view: wc, title: '', url: '', favicon: '', loading: false, videos: [], blocked: 0, pinned: !!(opts && opts.pinned), lastActive: Date.now() };
   const w = wc.webContents;
   owners.set(w.id, { ctx, role: 'tab', tab });
   wc.setBackgroundColor('#070A11');
   // WebRTC must not reveal the real local/VPN-bypassing address.
   w.setWebRTCIPHandlingPolicy(ctx.kind === 'tor' ? 'disable_non_proxied_udp' : 'default_public_interface_only');
-  ctx.tabs.push(tab);
+  if (opts && Number.isInteger(opts.index)) ctx.tabs.splice(Math.max(0, Math.min(opts.index, ctx.tabs.length)), 0, tab); else ctx.tabs.push(tab);
   ctx.win.contentView.addChildView(wc);
   const upd = () => pushState(ctx);
-  w.on('page-title-updated', (_e, t) => { tab.title = t; upd(); });
+  w.on('page-title-updated', (_e, t) => { if (tab.discarded) return; tab.title = t; upd(); });
   w.on('page-favicon-updated', (_e, f) => { tab.favicon = f[0] || ''; upd(); });
   w.on('did-start-loading', () => { tab.loading = true; upd(); });
-  w.on('did-stop-loading', () => { tab.loading = false; tab.url = w.getURL(); if (!tab.title) tab.title = tab.url; upd(); });
-  w.on('did-navigate', (_e, url) => { tab.url = url; tab.videos = []; tab.hlsSeen = new Set(); tab.blocked = 0; setTimeout(() => addHistory(ctx, tab), 800); upd(); });
+  w.on('did-stop-loading', () => { tab.loading = false; if (tab.discarded) return upd(); tab.url = w.getURL(); if (!tab.title) tab.title = tab.url; upd(); if (tab.pwPending) { clearTimeout(tab.pwTimer); tab.pwTimer = setTimeout(() => offerSave(ctx, tab), 1300); } });
+  w.on('did-navigate', (_e, url) => { if (tab.discarded) return; tab.url = url; tab.videos = []; tab.hlsSeen = new Set(); tab.blocked = 0; applyZoom(ctx, tab); setTimeout(() => addHistory(ctx, tab), 800); upd(); });
   w.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) tab.navUrl = e.url; });
-  w.on('did-navigate-in-page', (_e, url) => { tab.url = url; upd(); });
+  w.on('did-navigate-in-page', (_e, url) => { if (tab.discarded) return; tab.url = url; upd(); });
+  w.on('audio-state-changed', (e) => { tab.audible = !!e.audible; upd(); });
+  w.on('zoom-changed', (_e, dir) => zoom(ctx, dir === 'in' ? 1 : -1));
+  w.on('found-in-page', (_e, r) => { if (ctx.active === tab) { ctx.findResult = { active: r.activeMatchOrdinal, total: r.matches }; pushState(ctx); } });
+  w.on('enter-html-full-screen', () => { ctx.htmlFull = tab; layout(ctx); });
+  w.on('leave-html-full-screen', () => { if (ctx.htmlFull === tab) ctx.htmlFull = null; layout(ctx); });
   w.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3 || /^comet:/.test(url)) return;
     const up = tab.upgraded && tab.upgraded.up === url ? tab.upgraded.orig : '';
@@ -260,31 +343,37 @@ function newTab(ctx, input, activate = true, lazy = false) {
     return false;
   };
   w.on('will-redirect', (e, url, inPlace, isMain) => { if (isMain && adNav(url)) e.preventDefault(); });
-  w.on('will-navigate', (e, url) => { if (adNav(url)) { e.preventDefault(); return; } if (/^magnet:/i.test(url)) { e.preventDefault(); offerMagnet(ctx, url); } else if (!/^(https?|comet|file|about|blob|data):/i.test(url)) e.preventDefault(); });
-  w.setWindowOpenHandler(({ url }) => {
+  w.on('will-navigate', (e, url) => { if (adNav(url)) { e.preventDefault(); return; } if (/^magnet:/i.test(url)) { e.preventDefault(); offerMagnet(ctx, url); } else if (/^(mailto|tel):/i.test(url)) { e.preventDefault(); if (Date.now() - tab.lastInput < 2500) shell.openExternal(url).catch(() => {}); } else if (!/^(https?|comet|file|about|blob|data|view-source):/i.test(url)) e.preventDefault(); });
+  w.setWindowOpenHandler(({ url, disposition }) => {
     if (/^magnet:/i.test(url)) { offerMagnet(ctx, url); return { action: 'deny' }; }
     if (settings.get('adblock') && /^https?:/i.test(url) && (Date.now() - tab.lastInput > 2500 || adNav(url))) { tab.blocked++; pushState(ctx); return { action: 'deny' }; }
     // An installed app keeps sign-in pop-ups ("Continue with Google") as real pop-up windows.
     if (ctx.app && /^https?:/i.test(url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, parent: ctx.win, width: 520, height: 720 } };
-    if (/^(https?|comet):/i.test(url)) newTab(ctx, url, true);
+    // middle-click and Ctrl+click open quietly in the background, like other browsers
+    if (/^(https?|comet):/i.test(url)) newTab(ctx, url, disposition !== 'background-tab');
     return { action: 'deny' };
   });
   w.on('context-menu', (_e, p) => contextMenu(ctx, tab, p));
   w.on('before-input-event', (e, input) => {
-    if (input.type === 'keyDown' && input.key === 'Escape' && tab.loading) w.stop();
+    if (input.type === 'keyDown' && input.key === 'Escape') { if (ctx.findOpen && ctx.active === tab) { closeFind(ctx); e.preventDefault(); return; } if (tab.loading) w.stop(); }
+    const act = shortcuts.match(input, process.platform);
+    if (act && runAction(ctx, act)) e.preventDefault();
   });
-  w.on('destroyed', () => owners.delete(w.id));
+  w.on('destroyed', () => { owners.delete(w.id); clearTimeout(tab.pwTimer); });
   if (activate) activateTab(ctx, tab);
-  const r = resolveInput(input || 'comet://newtab', settings.get('engine'));
-  if (lazy && !activate) { tab.lazyUrl = r.url; tab.url = r.url; try { tab.title = new URL(r.url).hostname; } catch (_) { /* keep empty */ } } // restored tab: loads when first opened, so many tabs do not all start at once
+  const r = resolveInput(input || 'comet://newtab');
+  if (lazy && !activate) { tab.lazyUrl = r.url; tab.url = r.url; tab.title = (opts && opts.title) || ''; if (!tab.title) { try { tab.title = new URL(r.url).hostname; } catch (_) { /* keep empty */ } } } // restored tab: loads when first opened, so many tabs do not all start at once
   else if (ctx.kind === 'tor' && !ctx.torReady) tab.pendingUrl = r.url, w.loadURL('comet://torwait');
   else w.loadURL(r.url).catch(() => {});
   return tab;
 }
 
 function activateTab(ctx, tab) {
-  ctx.active = tab;
-  if (tab.lazyUrl) { const u = tab.lazyUrl; tab.lazyUrl = ''; tab.view.webContents.loadURL(u).catch(() => {}); }
+  if (ctx.active && ctx.active !== tab && ctx.findOpen) closeFind(ctx);
+  if (ctx.infobar && ctx.infobar.tabId !== tab.id) ctx.infobar = null; // a prompt belongs to the page that raised it
+  if (ctx.htmlFull && ctx.htmlFull !== tab) { try { ctx.htmlFull.view.webContents.executeJavaScript('document.fullscreenElement && document.exitFullscreen()'); } catch (_) { /* gone */ } ctx.htmlFull = null; }
+  ctx.active = tab; tab.lastActive = Date.now();
+  if (tab.lazyUrl) { const u = tab.lazyUrl; tab.lazyUrl = ''; tab.discarded = false; tab.view.webContents.loadURL(u).catch(() => {}); }
   ctx.win.contentView.addChildView(tab.view); // brings it to the front
   if (ctx.videos) ctx.win.contentView.addChildView(ctx.videos);
   if (ctx.sidebar) ctx.win.contentView.addChildView(ctx.sidebar);
@@ -296,11 +385,60 @@ function activateTab(ctx, tab) {
 function closeTab(ctx, id) {
   const i = ctx.tabs.findIndex((t) => t.id === id); if (i < 0) return;
   const [tab] = ctx.tabs.splice(i, 1);
+  const u = sessionUrl(tab);
+  if (/^(https?:|comet:)/i.test(u) && !/^comet:\/\/(torwait|error)/i.test(u)) { (ctx.closed = ctx.closed || []).push({ url: u, title: tab.title, pinned: !!tab.pinned, index: i }); if (ctx.closed.length > 25) ctx.closed.shift(); }
+  if (ctx.htmlFull === tab) ctx.htmlFull = null;
+  clearTimeout(tab.pwTimer);
   ctx.win.contentView.removeChildView(tab.view);
   try { tab.view.webContents.close(); } catch (_) { /* gone */ }
-  if (!ctx.tabs.length) return ctx.win.close();
+  if (!ctx.tabs.length) {
+    // Closing the very last tab of the last window means "I am done": do not bring it back next time.
+    if (ctx.kind === 'normal' && !ctx.app && ![...ctxs.values()].some((c) => c !== ctx && c.kind === 'normal' && !c.app && !c.closing)) { ctx.closing = true; settings.set('sessions', []); }
+    return ctx.win.close();
+  }
   if (ctx.active === tab) activateTab(ctx, ctx.tabs[Math.min(i, ctx.tabs.length - 1)]);
   else pushState(ctx);
+}
+function reopenTab(ctx) {
+  const c = (ctx.closed || []).pop(); if (!c) return false;
+  const t = newTab(ctx, c.url, true, false, { pinned: c.pinned });
+  if (c.pinned) movePinned(ctx, t);
+  return true;
+}
+// pinned tabs always sit together at the left
+function movePinned(ctx, tab) {
+  const i = ctx.tabs.indexOf(tab); if (i < 0) return;
+  ctx.tabs.splice(i, 1);
+  const pinnedCount = ctx.tabs.filter((t) => t.pinned).length;
+  ctx.tabs.splice(tab.pinned ? pinnedCount : pinnedCount, 0, tab);
+  pushState(ctx);
+}
+function moveTab(ctx, id, to) {
+  const from = ctx.tabs.findIndex((t) => t.id === id); if (from < 0 || !Number.isInteger(to)) return;
+  const tab = ctx.tabs[from]; const pinnedCount = ctx.tabs.filter((t) => t.pinned).length;
+  ctx.tabs.splice(from, 1);
+  let at = Math.max(0, Math.min(to, ctx.tabs.length));
+  at = tab.pinned ? Math.min(at, pinnedCount - 1) : Math.max(at, pinnedCount); // stay on your own side of the pin line
+  ctx.tabs.splice(Math.max(0, at), 0, tab);
+  pushState(ctx);
+}
+function duplicateTab(ctx, tab) { const u = sessionUrl(tab); if (u) newTab(ctx, u, true, false, { index: ctx.tabs.indexOf(tab) + 1 }); }
+// Tabs you have not looked at for a while give their memory back. They load again when you open them.
+function discardTab(ctx, tab) {
+  if (tab === ctx.active || tab.discarded) return false;
+  const w = tab.view.webContents; const u = tab.url;
+  if (!/^https?:/i.test(u) || tab.loading || w.isCurrentlyAudible() || w.isDestroyed()) return false;
+  tab.discarded = true; tab.lazyUrl = u; tab.videos = [];
+  w.loadURL('about:blank').catch(() => {});
+  return true;
+}
+function discardIdleTabs() {
+  if (!settings.get('memorySaver')) return;
+  const idle = Math.max(5, Number(settings.get('memorySaverMinutes')) || 30) * 60000; const now = Date.now();
+  for (const ctx of ctxs.values()) {
+    if (ctx.app) continue;
+    for (const t of ctx.tabs) if (t !== ctx.active && now - t.lastActive > idle) { if (discardTab(ctx, t)) pushState(ctx); }
+  }
 }
 
 function toggleSidebar(ctx, on) {
@@ -341,12 +479,12 @@ function toggleVideos(ctx, on) {
 }
 
 function offerMagnet(ctx, uri) {
-  dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Download', 'Cancel'], defaultId: 0, cancelId: 1, message: 'Download this torrent?', detail: uri.slice(0, 160) }).then((r) => {
+  dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Download', 'Not now'], defaultId: 0, cancelId: 1, message: 'Download this torrent?', title: 'Torrent', detail: uri.slice(0, 160) }).then((r) => {
     if (r.response === 0) addMagnet(ctx, uri);
   });
 }
 async function addMagnet(ctx, uri) {
-  try { await aria.addMagnet(uri); openInternal(ctx, 'comet://torrents'); } catch (e) { dialog.showErrorBox('Could not start the torrent', e.message); }
+  try { await aria.addMagnet(uri); openInternal(ctx, 'comet://torrents'); } catch (e) { dialog.showErrorBox('We couldn\u2019t start that torrent', e.message); }
 }
 function openInternal(ctx, url) {
   const ex = ctx.tabs.find((t) => t.url === url);
@@ -370,7 +508,7 @@ function contextMenu(ctx, tab, p) {
   Menu.buildFromTemplate(tpl).popup({ window: ctx.win });
 }
 
-function createWindow(kind, profileId, appDef) {
+function createWindow(kind, profileId, appDef, restore) {
   const id = Math.random().toString(36).slice(2, 8);
   const ctx = { id, kind, profileId: kind === 'normal' ? (profileId || profiles.last().id) : null, tabs: [], active: null, infobar: null, sidebarOpen: false, videosOpen: false, torReady: kind !== 'tor', app: appDef || null };
   if (kind === 'normal') { ctx.ses = session.fromPartition(profiles.partition(ctx.profileId)); profiles.setLast(ctx.profileId); }
@@ -416,7 +554,7 @@ function createWindow(kind, profileId, appDef) {
   ctx.topbar = uiView(ctx, 'topbar');
   ctx.win.contentView.addChildView(ctx.topbar);
   ctx.win.on('resize', () => layout(ctx));
-  ctx.win.on('close', () => { ctx.closing = true; });
+  ctx.win.on('close', () => { if (kind === 'normal') persistSessions(true); ctx.closing = true; });
   ctx.win.on('closed', () => {
     ctxs.delete(ctx.win.id);
     for (const t of ctx.tabs) { try { t.view.webContents.close(); } catch (_) { /* gone */ } }
@@ -424,13 +562,16 @@ function createWindow(kind, profileId, appDef) {
     if (kind !== 'normal') ctx.ses.clearStorageData().catch(() => {});
     if (kind === 'tor' && ![...ctxs.values()].some((c) => c.kind === 'tor')) tor.stop();
   });
+  ctx.topbar.webContents.on('before-input-event', (e, input) => { const act = shortcuts.match(input, process.platform); if (act && act !== 'find' && act !== 'bookmark' && runAction(ctx, act)) e.preventDefault(); else if (act === 'find' && runAction(ctx, act)) e.preventDefault(); });
   ctx.topbar.webContents.once('did-finish-load', () => {
     layout(ctx);
     if (kind === 'tor') startTorFor(ctx);
-    const sv = settings.get('session');
-    const back = !sessionRestored && kind === 'normal' && settings.get('restoreTabs') && sv && sv.profileId === ctx.profileId && Array.isArray(sv.urls) ? sv.urls.filter((u) => typeof u === 'string' && /^(https?:|comet:)/i.test(u)).slice(0, 40) : [];
-    if (kind === 'normal') sessionRestored = true;
-    if (back.length) { back.slice(0, 15).forEach((u) => newTab(ctx, u, false, true)); const t = ctx.tabs[Math.min(Math.max(0, sv.active | 0), ctx.tabs.length - 1)]; if (t) activateTab(ctx, t); }
+    const back = restore && Array.isArray(restore.tabs) ? restore.tabs.slice(0, MAX_RESTORE) : [];
+    if (back.length) {
+      // Tabs wake up when you open them, so a big session starts quickly and stays light.
+      back.forEach((t, i) => newTab(ctx, t.url, false, true, { title: t.title, pinned: !!t.pinned }));
+      const t = ctx.tabs[Math.min(Math.max(0, restore.active | 0), ctx.tabs.length - 1)]; if (t) activateTab(ctx, t);
+    } else if (kind === 'normal' && settings.get('startup') === 'page' && settings.get('startupUrl')) newTab(ctx, settings.get('startupUrl'));
     else newTab(ctx, 'comet://newtab');
     ctx.win.show();
   });
@@ -528,12 +669,13 @@ function registerIpc() {
   handle('adblock:custom:set', (ctx, e, text) => adblock.setCustom(typeof text === 'string' ? text.slice(0, 200000) : ''));
   handle('adblock:info', () => adblock.info());
   handle('adblock:update', () => { adblock.update(); return adblock.info(); });
-  handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.name])) }));
+  handle('settings:get', () => ({ ...settings.data, accentColor: ACCENTS[settings.get('accent')], accents: ACCENTS, search: 'Google' }));
   handle('settings:set', (ctx, e, patch) => {
     const bool = (v) => typeof v === 'boolean';
-    const ok = { engine: (v) => ENGINES[v], adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, clearOnExit: bool, restoreTabs: bool, accent: (v) => ACCENTS[v], wallpaper: (v) => ['none', 'stars', 'aurora', 'nebula', 'file'].includes(v), connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
+    const ok = { searchSuggestions: bool, memorySaver: bool, homeButton: bool, bookmarksBar: bool, startup: (v) => ['continue', 'newtab', 'page'].includes(v), startupUrl: (v) => typeof v === 'string' && v.length < 2000 && (v === '' || /^https?:/i.test(resolveInput(v).url || '')), homeUrl: (v) => typeof v === 'string' && v.length < 2000, memorySaverMinutes: (v) => Number.isInteger(v) && v >= 5 && v <= 240, colorScheme: (v) => ['system', 'dark', 'light'].includes(v), adblock: bool, httpsFirst: bool, stripTracking: bool, gpc: bool, blockThirdPartyCookies: bool, clearOnExit: bool, accent: (v) => ACCENTS[v], wallpaper: (v) => ['none', 'stars', 'aurora', 'nebula', 'file'].includes(v), connections: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
       simultaneous: (v) => Number.isInteger(v) && v >= 1 && v <= 10 };
     for (const [k, v] of Object.entries(patch || {})) if (ok[k] && ok[k](v)) settings.data[k] = v;
+    if (patch && 'colorScheme' in patch) nativeTheme.themeSource = settings.get('colorScheme') || 'system';
     settings.save(); aria.applySettings(); broadcast('theme', ACCENTS[settings.get('accent')]); for (const c of ctxs.values()) pushState(c); return settings.data;
   });
   handle('settings:wallpaper', async (ctx) => {
@@ -552,7 +694,7 @@ function registerIpc() {
   handle('tab:activate', (ctx, e, id) => { const t = ctx.tabs.find((x) => x.id === id); if (t) activateTab(ctx, t); });
   handle('ui:ready', (ctx) => pushState(ctx));
   handle('nav:go', (ctx, e, text) => {
-    const r = resolveInput(text, settings.get('engine'));
+    const r = resolveInput(text);
     if (r.type === 'magnet') return addMagnet(ctx, r.url);
     if (ctx.active) { ctx.active.view.webContents.loadURL(r.url).catch(() => {}); ctx.active.view.webContents.focus(); }
   });
@@ -560,7 +702,6 @@ function registerIpc() {
   handle('nav:forward', (ctx) => ctx.active && ctx.active.view.webContents.navigationHistory.goForward());
   handle('nav:reload', (ctx) => ctx.active && ctx.active.view.webContents.reload());
   handle('nav:stop', (ctx) => ctx.active && ctx.active.view.webContents.stop());
-  handle('nav:home', (ctx, e, url) => { if (ctx.active) ctx.active.view.webContents.loadURL(url).catch(() => {}); });
   handle('nav:copy', (ctx) => { if (ctx.active && /^https?:/.test(ctx.active.url)) clipboard.writeText(ctx.active.url); });
   // bookmarks / history / shortcuts
   handle('bm:toggle', (ctx) => {
@@ -580,27 +721,116 @@ function registerIpc() {
     return lib.get('history').filter((h) => !s || h.title.toLowerCase().includes(s) || h.url.toLowerCase().includes(s)).slice(0, 300);
   });
   handle('hist:clear', (ctx) => { const lib = libOf(ctx); if (lib) lib.set('history', []); });
+  // Clear browsing data: a time range plus what to clear. Electron cookies and cache have no timestamps, so those are always cleared in full.
+  handle('clear:run', async (ctx, e, o) => {
+    o = o || {}; const lib = libOf(ctx); const hours = { hour: 1, day: 24, week: 168, month: 672, all: 0 }[o.range];
+    if (hours === undefined) throw new Error('Choose a time range.');
+    const since = hours ? Date.now() - hours * 3600000 : 0; const done = [];
+    if (o.history && lib) { lib.set('history', since ? lib.get('history').filter((h) => h.t < since) : []); done.push('history'); }
+    if (o.downloads) { try { hls.clearFinished(); await aria.clearFinished(); done.push('downloads'); } catch (_) { /* optional */ } }
+    if (o.cookies) { await ctx.ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'] }); await ctx.ses.clearAuthCache(); done.push('cookies'); }
+    if (o.cache) { await ctx.ses.clearCache(); done.push('cache'); }
+    if (o.passwords && lib) { const v = vaultOf(ctx); if (v && v.ready()) { for (const it of v.list()) v.remove(it.id); done.push('passwords'); } else throw new Error('Unlock your passwords first, then try again.'); }
+    for (const c of ctxs.values()) pushState(c);
+    return { ok: true, done };
+  });
+  // find in page
+  handle('find:run', (ctx, e, text, forward, again) => { ctx.findText = String(text || ''); runFind(ctx, ctx.findText, forward !== false, !!again); });
+  handle('find:close', (ctx) => closeFind(ctx));
+  // address bar suggestions
+  handle('sug:local', (ctx, e, q) => { const lib = libOf(ctx); return lib ? suggest.local(String(q || '').slice(0, 200), lib.get('history'), lib.get('bookmarks'), 6) : []; });
+  handle('sug:remote', async (ctx, e, q) => {
+    q = String(q || '').trim().slice(0, 150);
+    if (!q || ctx.kind !== 'normal' || !settings.get('searchSuggestions') || /^[a-z]+:|^[\w.-]+\.[a-z]{2,}(\/|$)|\s*\/\//i.test(q) && !/\s/.test(q)) return [];
+    try {
+      const r = await net.fetch(SUGGEST_URL.replace('%s', encodeURIComponent(q)), { signal: AbortSignal.timeout(2500), credentials: 'omit' });
+      return r.ok ? suggest.parseRemote(await r.text()).slice(0, 5) : [];
+    } catch (_) { return []; }
+  });
+  handle('sug:size', (ctx, e, h) => { const v = Math.max(0, Math.min(400, Number(h) | 0)); if (v !== ctx.sugH) { ctx.sugH = v; layout(ctx); } });
+  handle('nav:home', (ctx) => goHome(ctx));
+  handle('nav:zoomReset', (ctx) => zoom(ctx, 0));
+  handle('tab:mute', (ctx, e, id) => { const t = ctx.tabs.find((q) => q.id === id); if (t) { t.muted = !t.muted; t.view.webContents.setAudioMuted(t.muted); pushState(ctx); } });
+  handle('tab:move', (ctx, e, id, to) => moveTab(ctx, id, to));
+  handle('tab:menu', (ctx, e, id, x, y) => {
+    const t = ctx.tabs.find((q) => q.id === id); if (!t) return;
+    const i = ctx.tabs.indexOf(t);
+    Menu.buildFromTemplate([
+      { label: 'New tab to the right', click: () => newTab(ctx, 'comet://newtab', true, false, { index: i + 1 }) },
+      { label: 'Reload', click: () => t.view.webContents.reload() },
+      { label: 'Duplicate', click: () => duplicateTab(ctx, t) },
+      { label: t.pinned ? 'Unpin' : 'Pin', click: () => { t.pinned = !t.pinned; movePinned(ctx, t); } },
+      { label: t.muted ? 'Unmute site' : 'Mute site', click: () => { t.muted = !t.muted; t.view.webContents.setAudioMuted(t.muted); pushState(ctx); } },
+      { type: 'separator' },
+      { label: 'Close', click: () => closeTab(ctx, t.id) },
+      { label: 'Close other tabs', enabled: ctx.tabs.length > 1, click: () => { for (const o of ctx.tabs.slice()) if (o !== t && !o.pinned) closeTab(ctx, o.id); activateTab(ctx, t); } },
+      { label: 'Close tabs to the right', enabled: i < ctx.tabs.length - 1, click: () => { for (const o of ctx.tabs.slice(i + 1)) if (!o.pinned) closeTab(ctx, o.id); } },
+      { type: 'separator' },
+      { label: 'Reopen closed tab', enabled: !!(ctx.closed && ctx.closed.length), click: () => reopenTab(ctx) },
+    ]).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
+  });
+  // site permissions
+  handle('perm:list', (ctx) => perms.list(sitePermsOf(ctx)));
+  handle('perm:set', (ctx, e, origin, name, state) => { perms.set(sitePermsOf(ctx), String(origin), String(name), String(state)); savePerms(ctx); return perms.list(sitePermsOf(ctx)); });
+  handle('perm:reset', (ctx, e, origin) => { perms.reset(sitePermsOf(ctx), String(origin)); savePerms(ctx); return perms.list(sitePermsOf(ctx)); });
+  // bookmarks in and out (Chrome and Brave use the same HTML file)
+  handle('bm:export', async (ctx) => {
+    const lib = libOf(ctx); if (!lib) return { ok: false };
+    const r = await dialog.showSaveDialog(ctx.win, { title: 'Save your bookmarks', defaultPath: path.join(app.getPath('documents'), 'Comet Bookmarks.html'), filters: [{ name: 'Bookmarks file', extensions: ['html'] }] });
+    if (r.canceled || !r.filePath) return { ok: false };
+    fs.writeFileSync(r.filePath, bookmarks.toHtml(lib.get('bookmarks'), []), 'utf8'); return { ok: true, count: lib.get('bookmarks').length };
+  });
+  handle('bm:import', async (ctx) => {
+    const lib = libOf(ctx); if (!lib) return { ok: false };
+    const r = await dialog.showOpenDialog(ctx.win, { title: 'Choose a bookmarks file', properties: ['openFile'], filters: [{ name: 'Bookmarks file', extensions: ['html', 'htm'] }] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false };
+    if (fs.statSync(r.filePaths[0]).size > 30 * 1024 * 1024) throw new Error('That file is too big to be a bookmarks file.');
+    const incoming = bookmarks.fromHtml(fs.readFileSync(r.filePaths[0], 'utf8')).items;
+    const list = lib.get('bookmarks').slice(); const added = bookmarks.merge(list, incoming);
+    lib.set('bookmarks', list); pushState(ctx); broadcast('bookmarks', list); return { ok: true, added, found: incoming.length };
+  });
+  handle('default:set', (ctx) => { try { app.setAsDefaultProtocolClient('http'); app.setAsDefaultProtocolClient('https'); } catch (_) { /* optional */ } if (process.platform === 'win32') shell.openExternal('ms-settings:defaultapps'); return app.isDefaultProtocolClient('https'); });
   handle('hist:remove', (ctx, e, url) => { const lib = libOf(ctx); if (lib) lib.set('history', lib.get('history').filter((h) => h.url !== url)); });
   handle('short:list', (ctx) => (libOf(ctx) ? libOf(ctx).get('shortcuts') : require('./profiles').DEFAULT_SHORTCUTS.slice(0, 8)));
   handle('short:add', (ctx, e, title, url) => {
-    const lib = libOf(ctx); const r = resolveInput(url, 'duckduckgo');
+    const lib = libOf(ctx); const r = resolveInput(url);
     if (!lib || !/^https?:/.test(r.url)) return;
     const s = lib.get('shortcuts'); if (!s.some((x) => x.url === r.url)) s.push({ title: String(title || r.url).slice(0, 30), url: r.url });
     lib.set('shortcuts', s);
   });
   handle('short:remove', (ctx, e, url) => { const lib = libOf(ctx); if (lib) lib.set('shortcuts', lib.get('shortcuts').filter((x) => x.url !== url)); });
   // passwords
+  const need = (ctx) => { const v = vaultOf(ctx); if (!v) throw new Error('Passwords are not saved in private windows.'); return v; };
+  handle('pw:export', async (ctx) => {
+    const v = need(ctx); if (!v.ready()) throw new Error('Unlock your passwords first.');
+    const ask = await dialog.showMessageBox(ctx.win, { type: 'warning', buttons: ['Export', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Export your passwords?', detail: 'The file will show every password as plain text. Anyone who can open it can read them, so keep it somewhere safe and delete it when you are done.' });
+    if (ask.response !== 0) return { ok: false };
+    const r = await dialog.showSaveDialog(ctx.win, { title: 'Save your passwords', defaultPath: path.join(app.getPath('documents'), 'Comet Passwords.csv'), filters: [{ name: 'CSV file', extensions: ['csv'] }] });
+    if (r.canceled || !r.filePath) return { ok: false };
+    const rows = v.exportAll(); fs.writeFileSync(r.filePath, csv.toCsv(rows), { mode: 0o600 });
+    return { ok: true, count: rows.length };
+  });
+  handle('pw:import', async (ctx) => {
+    const v = need(ctx); if (!v.ready()) throw new Error('Unlock your passwords first.');
+    const r = await dialog.showOpenDialog(ctx.win, { title: 'Choose a passwords file', properties: ['openFile'], filters: [{ name: 'CSV file', extensions: ['csv'] }] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false };
+    const st = fs.statSync(r.filePaths[0]); if (st.size > 20 * 1024 * 1024) throw new Error('That file is too big to be a passwords list.');
+    const rows = csv.fromCsv(fs.readFileSync(r.filePaths[0], 'utf8')).map((x) => ({ origin: originOf(x.url), user: x.username, pass: x.password })).filter((x) => x.origin && x.pass);
+    return { ok: true, added: v.importMany(rows), found: rows.length };
+  });
+  handle('pw:never:list', (ctx) => { const v = vaultOf(ctx); return v ? v.neverList() : []; });
+  handle('pw:never:remove', (ctx, e, origin) => { const v = vaultOf(ctx); if (v) v.removeNever(String(origin)); });
   handle('pw:status', (ctx) => { const v = vaultOf(ctx); return v ? v.status() : { disabled: true }; });
   handle('pw:list', (ctx) => { const v = vaultOf(ctx); return v && v.ready() ? v.list() : []; });
   handle('pw:reveal', (ctx, e, id) => { const v = vaultOf(ctx); return v ? v.reveal(id) : null; });
   handle('pw:remove', (ctx, e, id) => { const v = vaultOf(ctx); if (v) v.remove(id); });
-  handle('pw:setupMaster', (ctx, e, pw) => { vaultOf(ctx).setupMaster(pw); return vaultOf(ctx).status(); });
-  handle('pw:unlock', (ctx, e, pw) => ({ ok: vaultOf(ctx).unlock(pw) }));
-  handle('pw:lock', (ctx) => { vaultOf(ctx).lock(); });
-  handle('pw:add', (ctx, e, origin, user, pass) => { const o = originOf(origin); if (!o) throw new Error('Enter a web address like https://example.com'); vaultOf(ctx).save({ origin: o, user, pass }); });
+  handle('pw:setupMaster', (ctx, e, pw) => { const v = need(ctx); v.setupMaster(pw); return v.status(); });
+  handle('pw:unlock', (ctx, e, pw) => ({ ok: need(ctx).unlock(pw) }));
+  handle('pw:lock', (ctx) => { need(ctx).lock(); });
+  handle('pw:add', (ctx, e, origin, user, pass) => { const o = originOf(origin); if (!o) throw new Error('Enter a web address like https://example.com'); need(ctx).save({ origin: o, user: String(user || '').slice(0, 200), pass: String(pass || '').slice(0, 500) }); });
   handle('infobar:save', (ctx) => {
     const b = ctx.infobar; ctx.infobar = null; layout(ctx); pushState(ctx);
-    const v = vaultOf(ctx); if (b && v) { try { v.save(b.cred); } catch (err) { dialog.showErrorBox('Could not save', err.message); } }
+    const v = vaultOf(ctx); if (b && v) { try { v.save(b.cred); } catch (err) { dialog.showErrorBox('We couldn\u2019t save that password', err.message); } }
   });
   handle('infobar:never', (ctx) => { const b = ctx.infobar; ctx.infobar = null; layout(ctx); pushState(ctx); const v = vaultOf(ctx); if (b && v) v.neverFor(b.origin); });
   handle('infobar:dismiss', (ctx) => { ctx.infobar = null; layout(ctx); pushState(ctx); });
@@ -615,7 +845,7 @@ function registerIpc() {
   handle('dl:add', async (ctx, e, text) => {
     const t = String(text || '').trim();
     if (/^magnet:\?/i.test(t)) return aria.addMagnet(t);
-    const r = resolveInput(t, 'duckduckgo');
+    const r = resolveInput(t);
     const cookies = await ctx.ses.cookies.get({ url: r.url }).catch(() => []);
     const gid = await aria.addUrl({ url: r.url, cookies, userAgent: ctx.ses.getUserAgent(), ask: askDuplicate });
     if (gid && !String(gid).startsWith('dup:')) announceDownload(); else afterAdd(gid);
@@ -663,19 +893,27 @@ function registerIpc() {
   handle('tor:state', () => ({ ...tor.state, available: tor.available() }));
   // menus
   handle('menu:more', (ctx, e, x, y) => {
+    const a = ctx.active; const pct = a ? zoomPercent(ctx, a) : 100; const normal = ctx.kind === 'normal';
     const tpl = [
       { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: () => newTab(ctx) },
       { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => createWindow('normal', ctx.profileId) },
       { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+N', click: () => createWindow('private') },
-      { label: 'New Tor window', click: () => createWindow('tor') }, { type: 'separator' },
-      { label: 'Bookmarks', enabled: ctx.kind === 'normal', click: () => toggleSidebar(ctx) },
-      { label: 'History', enabled: ctx.kind === 'normal', click: () => openInternal(ctx, 'comet://history') },
+      { label: 'New Tor window', click: () => createWindow('tor') },
+      { label: 'Reopen closed tab', accelerator: 'CmdOrCtrl+Shift+T', enabled: !!(ctx.closed && ctx.closed.length), click: () => reopenTab(ctx) }, { type: 'separator' },
+      { label: 'Bookmarks', enabled: normal, click: () => toggleSidebar(ctx) },
+      { label: 'Show bookmarks bar', type: 'checkbox', checked: !!settings.get('bookmarksBar'), enabled: normal, accelerator: 'CmdOrCtrl+Shift+B', click: () => runAction(ctx, 'bookmarksBar') },
+      { label: 'History', enabled: normal, click: () => openInternal(ctx, 'comet://history') },
       { label: 'Downloads', click: () => openInternal(ctx, 'comet://downloads') },
       { label: 'Torrents', click: () => openInternal(ctx, 'comet://torrents') },
-      { label: 'Passwords', enabled: ctx.kind === 'normal', click: () => openInternal(ctx, 'comet://passwords') },
-      { label: 'Install this site as an app…', enabled: ctx.kind === 'normal' && !ctx.app, click: () => installApp(ctx) }, { type: 'separator' },
-      { label: 'Zoom in', click: () => zoom(ctx, 0.5) }, { label: 'Zoom out', click: () => zoom(ctx, -0.5) }, { label: 'Actual size', click: () => zoom(ctx, 0) },
+      { label: 'Passwords', enabled: normal, click: () => openInternal(ctx, 'comet://passwords') },
+      { label: 'Clear browsing data…', enabled: normal, accelerator: 'CmdOrCtrl+Shift+Delete', click: () => runAction(ctx, 'clearData') }, { type: 'separator' },
+      { label: 'Zoom  (' + pct + '%)', submenu: [{ label: 'Zoom in', click: () => zoom(ctx, 1) }, { label: 'Zoom out', click: () => zoom(ctx, -1) }, { label: 'Actual size', click: () => zoom(ctx, 0) }] },
+      { label: 'Find in page…', accelerator: 'CmdOrCtrl+F', click: () => openFind(ctx) },
+      { label: 'Print…', accelerator: 'CmdOrCtrl+P', click: () => runAction(ctx, 'print') },
+      { label: 'Save page as…', accelerator: 'CmdOrCtrl+S', click: () => savePage(ctx) },
+      { label: 'Install this site as an app…', enabled: normal && !ctx.app, click: () => installApp(ctx) },
       { label: 'Developer tools', click: () => ctx.active && ctx.active.view.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' },
+      { label: 'Make Comet my default browser', click: () => { try { app.setAsDefaultProtocolClient('http'); app.setAsDefaultProtocolClient('https'); } catch (_) { /* optional */ } if (process.platform === 'win32') shell.openExternal('ms-settings:defaultapps'); } },
       { label: 'Settings', click: () => openInternal(ctx, 'comet://settings') }, { label: 'About Comet', click: () => openInternal(ctx, 'comet://about') },
       { label: 'Quit', click: () => app.quit() },
     ];
@@ -719,7 +957,7 @@ function registerIpc() {
   handle('profile:rename', (ctx, e, id, name) => profiles.rename(id, name));
   handle('profile:remove', async (ctx, e, id) => {
     if ([...ctxs.values()].some((c) => c.profileId === id)) throw new Error('Close that profile’s windows first.');
-    const r = await dialog.showMessageBox(ctx.win, { type: 'warning', buttons: ['Delete profile', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Delete this profile?', detail: 'Its bookmarks, history and saved passwords will be removed.' });
+    const r = await dialog.showMessageBox(ctx.win, { type: 'warning', buttons: ['Remove profile', 'Keep it'], defaultId: 1, cancelId: 1, message: 'Remove this profile?', detail: 'Its bookmarks, history and saved passwords will be removed.' });
     if (r.response !== 0) return false;
     await session.fromPartition(profiles.partition(id)).clearStorageData().catch(() => {});
     profiles.remove(id); return true;
@@ -755,26 +993,28 @@ function registerIpc() {
     const user = String(cred.user || '').slice(0, 200); const pass = cred.pass.slice(0, 500);
     const st = v.status();
     if (!st.needsSetup && !st.locked && v.has(origin, user, pass)) return;
-    if (ctx.app) { // installed apps have no bar for the usual prompt, so ask with a small dialog
-      if (st.needsSetup || st.locked || ctx.pwAsking) return;
-      ctx.pwAsking = true;
-      dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Save', 'Not now', 'Never for this site'], defaultId: 0, cancelId: 1, message: 'Save password for ' + new URL(origin).host + '?', detail: user ? 'Username: ' + user : '' }).then((r) => {
-        ctx.pwAsking = false;
-        if (r.response === 0) v.save({ origin, user, pass }); else if (r.response === 2) v.neverFor(origin);
-      }).catch(() => { ctx.pwAsking = false; });
-      return;
-    }
-    ctx.infobar = { origin, host: new URL(origin).host, user, cred: { origin, user, pass }, needsSetup: st.needsSetup, locked: st.locked };
-    layout(ctx); pushState(ctx);
+    // Wait and see: if the page moves on, the sign-in worked and we offer to save. If the form is still there, it did not.
+    const tab = o.tab; tab.pwPending = { origin, user, pass }; clearTimeout(tab.pwTimer);
+    tab.pwTimer = setTimeout(() => offerSave(ctx, tab), 4200);
   });
-  ipcMain.handle('pw:fill', (e) => {
+  ipcMain.on('pw:stillform', (e) => { const o = ctxFor(e); if (o && o.role === 'tab' && o.tab.pwPending) { o.tab.pwPending = null; clearTimeout(o.tab.pwTimer); } });
+  ipcMain.handle('pw:fill', async (e, hint) => {
     const o = ctxFor(e); if (!o || o.role !== 'tab' || !e.senderFrame || e.senderFrame.parent) return null;
     const v = vaultOf(o.ctx); if (!v || !v.ready()) return null;
     const origin = originOf(e.senderFrame.url); if (!origin || !/^https:/.test(origin)) return null;
     if (originOf(o.tab.view.webContents.getURL()) !== origin) return null;
     const m = v.forOrigin(origin); if (!m.length) return null;
-    const pick = m[m.length - 1];
-    return { user: pick.user, pass: v.reveal(pick.id) };
+    let pick = m[m.length - 1];
+    if (m.length > 1) { // several accounts: let the person choose, right under the field
+      pick = await new Promise((resolve) => {
+        const rect = hint && hint.rect ? hint.rect : null; const z = o.tab.view.webContents.getZoomFactor();
+        const tpl = m.slice().reverse().map((x) => ({ label: x.user || '(no username)', click: () => resolve(x) }));
+        const bb = o.tab.view.getBounds();
+        const pos = rect ? { x: Math.round(bb.x + rect.x * z), y: Math.round(bb.y + (rect.y + rect.h) * z) } : undefined;
+        Menu.buildFromTemplate(tpl).popup({ window: o.ctx.win, ...pos, callback: () => setTimeout(() => resolve(null), 50) });
+      });
+    }
+    return pick ? { user: pick.user, pass: v.reveal(pick.id), id: pick.id } : null;
   });
 }
 
@@ -870,12 +1110,12 @@ function saveIconFiles(a, img) {
 
 async function installApp(ctx) {
   const tab = ctx.active;
-  if (ctx.kind !== 'normal' || ctx.app || !tab || !/^https?:/.test(tab.url)) { dialog.showMessageBox(ctx.win, { type: 'info', message: 'Open the website first, then choose Install as app.' }); return; }
+  if (ctx.kind !== 'normal' || ctx.app || !tab || !/^https?:/.test(tab.url)) { dialog.showMessageBox(ctx.win, { type: 'info', message: 'Open the website you want first, then choose "Install this site as an app".' }); return; }
   const w = tab.view.webContents; let meta = {};
   try { meta = await w.executeJavaScript(META_JS); } catch (_) { /* use defaults */ }
   const start = new URL(tab.url).origin + '/';
   const a = { id: webapps.idFor(start), name: webapps.pickName(meta, start), url: start, profileId: ctx.profileId };
-  const ask = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Install', 'Cancel'], defaultId: 0, cancelId: 1, message: `Install ${a.name} as an app?`, detail: 'It gets its own icon on your desktop and in the Start menu, and opens in its own window. It uses the saved passwords and sign-ins of this profile.' });
+  const ask = await dialog.showMessageBox(ctx.win, { type: 'question', buttons: ['Install', 'Not now'], defaultId: 0, cancelId: 1, message: `Install ${a.name} as an app?`, detail: 'It gets its own icon on your desktop and in the Start menu, and opens in its own window. It uses the saved passwords and sign-ins of this profile.' });
   if (ask.response !== 0) return;
   saveIconFiles(a, await siteIcon(ctx.ses, meta, start));
   const old = appsStore.get('apps').find((x) => x.id === a.id); if (old) removeApp(a.id, true);
@@ -896,13 +1136,13 @@ async function refreshAppIcon(ctx) {
   appsStore.set('apps', appsStore.get('apps').map((x) => (x.id === a.id ? a : x))); appsStore.flush();
   try { ctx.win.setIcon(nativeImage.createFromPath(a.icon)); } catch (_) { /* optional */ }
   try { ctx.win.setAppDetails({ appId: 'com.maxido.comet.app.' + a.id, appIconPath: a.ico || undefined, appIconIndex: 0, relaunchCommand: `"${launchExe()}" --app=${a.id}`, relaunchDisplayName: a.name }); } catch (_) { /* optional */ }
-  dialog.showMessageBox(ctx.win, { type: 'info', message: 'Icon updated', detail: 'If the taskbar still shows the old one, unpin and pin the app again.' });
+  dialog.showMessageBox(ctx.win, { type: 'info', message: 'The icon is updated', detail: 'If your taskbar still shows the old one, unpin the app and pin it again.' });
 }
 
 // Uninstalling removes the shortcuts, icon files and the app's entry, and (by default) the site's saved data too.
 async function uninstallApp(win, id) {
   const a = appsStore.get('apps').find((x) => x.id === id); if (!a) return;
-  const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Uninstall', 'Cancel'], defaultId: 1, cancelId: 1, message: `Uninstall ${a.name}?`, detail: 'Its shortcuts and icon are removed.',
+  const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Uninstall', 'Keep it'], defaultId: 1, cancelId: 1, message: `Uninstall ${a.name}?`, detail: 'Its icon and shortcuts will be removed.',
     checkboxLabel: `Also delete ${a.name}'s data (sign-in, cookies, cache and storage) from this profile`, checkboxChecked: true });
   if (r.response !== 0) return;
   await removeApp(id, false, r.checkboxChecked);
@@ -942,39 +1182,124 @@ async function removeApp(id, keepOpen, wipeData) {
   if (!keepOpen) for (const c of ctxs.values()) if (c.app && c.app.id === id) c.win.close();
 }
 
+// ---- zoom: remembered per site, like Chrome ----
+const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+const hostOf = (u) => { try { return new URL(u).hostname; } catch (_) { return ''; } };
+const zoomMap = (ctx) => { const lib = libOf(ctx); if (!lib) return (ctx.zoomMem = ctx.zoomMem || {}); const z = lib.get('zoom'); return z && typeof z === 'object' ? z : {}; };
+const factorOf = (ctx, tab) => { const f = zoomMap(ctx)[hostOf(tab.url)]; return Number.isFinite(f) ? f : 1; };
+const zoomPercent = (ctx, tab) => Math.round(tab.view.webContents.getZoomFactor() * 100) || 100;
+function applyZoom(ctx, tab) { if (/^https?:/i.test(tab.url)) { try { tab.view.webContents.setZoomFactor(factorOf(ctx, tab)); } catch (_) { /* closing */ } } }
 function zoom(ctx, d) {
+  const t = ctx.active; if (!t) return; const w = t.view.webContents; const host = hostOf(t.url);
+  const cur = w.getZoomFactor(); let i = ZOOMS.findIndex((z) => z >= cur - 0.001); if (i < 0) i = ZOOMS.length - 1;
+  const next = d === 0 ? 1 : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + (d > 0 ? (Math.abs(ZOOMS[i] - cur) < 0.001 ? 1 : 0) : -1)))];
+  w.setZoomFactor(next);
+  if (host) { const m = { ...zoomMap(ctx) }; if (next === 1) delete m[host]; else m[host] = next; const lib = libOf(ctx); if (lib) lib.set('zoom', m); else ctx.zoomMem = m; }
+  pushState(ctx);
+}
+
+// ---- find in page ----
+function openFind(ctx) { if (!ctx.active || ctx.app) return; ctx.findOpen = true; ctx.findResult = { active: 0, total: 0 }; layout(ctx); pushState(ctx); ctx.topbar.webContents.focus(); ctx.topbar.webContents.send('e:focusFind'); }
+function closeFind(ctx) { if (!ctx.findOpen) return; ctx.findOpen = false; if (ctx.active) { try { ctx.active.view.webContents.stopFindInPage('clearSelection'); } catch (_) { /* gone */ } ctx.active.view.webContents.focus(); } layout(ctx); pushState(ctx); }
+function runFind(ctx, text, forward = true, again = false) {
   if (!ctx.active) return; const w = ctx.active.view.webContents;
-  w.setZoomLevel(d === 0 ? 0 : Math.max(-3, Math.min(5, w.getZoomLevel() + d)));
+  if (!text) { w.stopFindInPage('clearSelection'); ctx.findResult = { active: 0, total: 0 }; return pushState(ctx); }
+  w.findInPage(String(text).slice(0, 300), { forward, findNext: again });
+}
+
+// ---- every keyboard shortcut goes through here ----
+const APP_ACTIONS = new Set(['reload', 'hardReload', 'back', 'forward', 'zoomIn', 'zoomOut', 'zoomReset', 'fullscreen', 'find', 'findNext', 'findPrev', 'print']);
+function runAction(ctx, act) {
+  if (!ctx || (ctx.app && !APP_ACTIONS.has(act))) return false;
+  const a = ctx.active; const w = a && a.view.webContents; const i = ctx.tabs.indexOf(a); const n = ctx.tabs.length;
+  const go = (k) => { const t = ctx.tabs[(k + n) % n]; if (t) activateTab(ctx, t); };
+  const m = /^tab([1-8])$/.exec(act);
+  if (m) { const t = ctx.tabs[Number(m[1]) - 1]; if (t) activateTab(ctx, t); return true; }
+  switch (act) {
+    case 'newTab': newTab(ctx); break;
+    case 'closeTab': if (a) closeTab(ctx, a.id); break;
+    case 'reopenTab': reopenTab(ctx); break;
+    case 'nextTab': go(i + 1); break;
+    case 'prevTab': go(i - 1); break;
+    case 'lastTab': go(n - 1); break;
+    case 'moveTabLeft': if (a) moveTab(ctx, a.id, i - 1); break;
+    case 'moveTabRight': if (a) moveTab(ctx, a.id, i + 1); break;
+    case 'focusUrl': if (ctx.topbar) { ctx.topbar.webContents.focus(); ctx.topbar.webContents.send('e:focusUrl'); } break;
+    case 'newWindow': createWindow('normal', ctx.profileId); break;
+    case 'privateWindow': createWindow('private'); break;
+    case 'find': openFind(ctx); break;
+    case 'findNext': if (ctx.findOpen && ctx.findText) runFind(ctx, ctx.findText, true, true); break;
+    case 'findPrev': if (ctx.findOpen && ctx.findText) runFind(ctx, ctx.findText, false, true); break;
+    case 'bookmark': toggleBookmarkQuick(ctx); break;
+    case 'bookmarksBar': settings.set('bookmarksBar', !settings.get('bookmarksBar')); for (const c of ctxs.values()) { layout(c); pushState(c); } break;
+    case 'bookmarksManager': openInternal(ctx, 'comet://bookmarks'); break;
+    case 'history': if (ctx.kind === 'normal') openInternal(ctx, 'comet://history'); break;
+    case 'downloads': openInternal(ctx, 'comet://downloads'); break;
+    case 'clearData': if (ctx.kind === 'normal') openInternal(ctx, 'comet://settings#clear'); break;
+    case 'print': if (w) w.print(); break;
+    case 'savePage': savePage(ctx); break;
+    case 'viewSource': if (a && /^https?:/i.test(a.url)) newTab(ctx, 'view-source:' + a.url); break;
+    case 'reload': if (w) w.reload(); break;
+    case 'hardReload': if (w) w.reloadIgnoringCache(); break;
+    case 'devtools': if (w) w.toggleDevTools(); break;
+    case 'back': if (w && w.navigationHistory.canGoBack()) w.navigationHistory.goBack(); break;
+    case 'forward': if (w && w.navigationHistory.canGoForward()) w.navigationHistory.goForward(); break;
+    case 'home': goHome(ctx); break;
+    case 'zoomIn': zoom(ctx, 1); break;
+    case 'zoomOut': zoom(ctx, -1); break;
+    case 'zoomReset': zoom(ctx, 0); break;
+    case 'fullscreen': ctx.win.setFullScreen(!ctx.win.isFullScreen()); break;
+    default: return false;
+  }
+  return true;
+}
+function goHome(ctx) {
+  const u = settings.get('homeUrl'); const r = u ? resolveInput(u) : null;
+  const target = r && /^https?:/i.test(r.url) ? r.url : 'comet://newtab';
+  if (ctx.active) ctx.active.view.webContents.loadURL(target).catch(() => {}); else newTab(ctx, target);
+}
+async function savePage(ctx) {
+  const a = ctx.active; if (!a || !/^https?:/i.test(a.url)) return;
+  const name = (a.title || hostOf(a.url) || 'page').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'page';
+  const r = await dialog.showSaveDialog(ctx.win, { title: 'Save this page', defaultPath: path.join(settings.get('folder'), name + '.html'), filters: [{ name: 'Web page', extensions: ['html'] }] });
+  if (!r.canceled && r.filePath) a.view.webContents.savePage(r.filePath, 'HTMLComplete').catch((e) => dialog.showErrorBox('We couldn\u2019t save the page', e.message));
+}
+
+// ---- saving a password after a sign-in that seems to have worked ----
+function offerSave(ctx, tab) {
+  const c = tab.pwPending; tab.pwPending = null; clearTimeout(tab.pwTimer);
+  if (!c || ctx.closing || !ctx.tabs.includes(tab)) return;
+  const v = vaultOf(ctx); if (!v) return;
+  const st = v.status(); const origin = c.origin;
+  if (v.isNever(origin)) return;
+  if (!st.needsSetup && !st.locked && v.has(origin, c.user, c.pass)) return;
+  const update = !st.needsSetup && !st.locked && v.hasUser(origin, c.user);
+  if (ctx.app) {
+    if (st.needsSetup || st.locked || ctx.pwAsking) return;
+    ctx.pwAsking = true;
+    dialog.showMessageBox(ctx.win, { type: 'question', buttons: [update ? 'Update' : 'Save', 'Not now', 'Never for this site'], defaultId: 0, cancelId: 1, message: (update ? 'Update the password for ' : 'Save your password for ') + new URL(origin).host + '?', detail: c.user ? 'Username: ' + c.user : '' }).then((r) => {
+      ctx.pwAsking = false; if (r.response === 0) v.save({ origin, user: c.user, pass: c.pass }); else if (r.response === 2) v.neverFor(origin);
+    }).catch(() => { ctx.pwAsking = false; });
+    return;
+  }
+  ctx.infobar = { tabId: tab.id, origin, host: new URL(origin).host, user: c.user, cred: { origin, user: c.user, pass: c.pass }, update, needsSetup: st.needsSetup, locked: st.locked };
+  layout(ctx); pushState(ctx);
 }
 
 function buildMenu() {
   const cur = () => { const w = BrowserWindow.getFocusedWindow(); return w ? ctxs.get(w.id) : null; };
-  const on = (fn) => () => { const c = cur(); if (c) fn(c); };
+  const act = (name) => () => { const c = cur(); if (c) runAction(c, name); };
+  const items = [
+    ['New tab', 'CmdOrCtrl+T', 'newTab'], ['New window', 'CmdOrCtrl+N', 'newWindow'], ['New private window', 'CmdOrCtrl+Shift+N', 'privateWindow'],
+    ['Reopen closed tab', 'CmdOrCtrl+Shift+T', 'reopenTab'], ['Close tab', 'CmdOrCtrl+W', 'closeTab'], ['Focus address bar', 'CmdOrCtrl+L', 'focusUrl'],
+    ['Find in page', 'CmdOrCtrl+F', 'find'], ['Print', 'CmdOrCtrl+P', 'print'], ['Save page', 'CmdOrCtrl+S', 'savePage'], ['Reload', 'CmdOrCtrl+R', 'reload'],
+    ['Back', 'Alt+Left', 'back'], ['Forward', 'Alt+Right', 'forward'], ['Next tab', 'Ctrl+Tab', 'nextTab'], ['Previous tab', 'Ctrl+Shift+Tab', 'prevTab'],
+    ['Bookmarks', 'CmdOrCtrl+Shift+O', 'bookmarksManager'], ['Add bookmark', 'CmdOrCtrl+D', 'bookmark'], ['Show bookmarks bar', 'CmdOrCtrl+Shift+B', 'bookmarksBar'],
+    ['History', 'CmdOrCtrl+H', 'history'], ['Downloads', 'CmdOrCtrl+J', 'downloads'], ['Clear browsing data', 'CmdOrCtrl+Shift+Delete', 'clearData'],
+    ['Full screen', 'F11', 'fullscreen'], ['Developer tools', 'F12', 'devtools'], ['Zoom in', 'CmdOrCtrl+=', 'zoomIn'], ['Zoom out', 'CmdOrCtrl+-', 'zoomOut'], ['Actual size', 'CmdOrCtrl+0', 'zoomReset'],
+  ].map(([label, accelerator, name]) => ({ label, accelerator, click: act(name) }));
   const tpl = [
-    { label: 'Comet', submenu: [
-      { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: on((c) => newTab(c)) },
-      { label: 'New window', accelerator: 'CmdOrCtrl+N', click: on((c) => createWindow('normal', c.profileId)) },
-      { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+N', click: on(() => createWindow('private')) },
-      { label: 'Close tab', accelerator: 'CmdOrCtrl+W', click: on((c) => c.active && closeTab(c, c.active.id)) },
-      { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: on((c) => c.topbar && c.topbar.webContents.send('e:focusUrl')) },
-      { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: on((c) => c.active && c.active.view.webContents.reload()) },
-      { label: 'Reload', accelerator: 'F5', visible: false, click: on((c) => c.active && c.active.view.webContents.reload()) },
-      { label: 'Back', accelerator: 'Alt+Left', click: on((c) => c.active && c.active.view.webContents.navigationHistory.goBack()) },
-      { label: 'Forward', accelerator: 'Alt+Right', click: on((c) => c.active && c.active.view.webContents.navigationHistory.goForward()) },
-      { label: 'Next tab', accelerator: 'Ctrl+Tab', click: on((c) => { const i = c.tabs.indexOf(c.active); activateTab(c, c.tabs[(i + 1) % c.tabs.length]); }) },
-      { label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', click: on((c) => { const i = c.tabs.indexOf(c.active); activateTab(c, c.tabs[(i - 1 + c.tabs.length) % c.tabs.length]); }) },
-      { label: 'Bookmarks', accelerator: 'CmdOrCtrl+Shift+O', click: on((c) => toggleSidebar(c)) },
-      { label: 'Add bookmark', accelerator: 'CmdOrCtrl+D', click: on((c) => toggleBookmarkQuick(c)) },
-      { label: 'History', accelerator: 'CmdOrCtrl+H', click: on((c) => c.kind === 'normal' && openInternal(c, 'comet://history')) },
-      { label: 'Downloads', accelerator: 'CmdOrCtrl+J', click: on((c) => openInternal(c, 'comet://downloads')) },
-      { label: 'Full screen', accelerator: 'F11', click: on((c) => c.win.setFullScreen(!c.win.isFullScreen())) },
-      { label: 'Developer tools', accelerator: 'F12', click: on((c) => c.active && c.active.view.webContents.toggleDevTools()) },
-      { label: 'Zoom in', accelerator: 'CmdOrCtrl+=', click: on((c) => zoom(c, 0.5)) },
-      { label: 'Zoom in', accelerator: 'CmdOrCtrl+Plus', visible: false, click: on((c) => zoom(c, 0.5)) },
-      { label: 'Zoom out', accelerator: 'CmdOrCtrl+-', click: on((c) => zoom(c, -0.5)) },
-      { label: 'Actual size', accelerator: 'CmdOrCtrl+0', click: on((c) => zoom(c, 0)) },
-      { role: 'quit' },
-    ] },
+    { label: 'Comet', submenu: [...items, { role: 'quit' }] },
     { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
@@ -997,15 +1322,32 @@ function showSplash() {
 process.on('uncaughtException', (err) => { try { console.error('uncaught', err && err.stack || err); } catch (_) { /* ignore */ } });
 process.on('unhandledRejection', (err) => { try { console.error('unhandled', err && err.stack || err); } catch (_) { /* ignore */ } });
 
+// Opens the first window(s): the saved ones when "continue where you left off" is on, or just a fresh one.
+function startBrowser(openUrl) {
+  const saved = !sessionRestored && settings.get('startup') === 'continue' ? savedSessions() : [];
+  sessionRestored = true;
+  let first = null;
+  if (saved.length) saved.forEach((sv, i) => { const c = createWindow('normal', sv.profileId, null, sv); if (!i) first = c; });
+  else first = createWindow('normal');
+  if (openUrl && first) first.topbar.webContents.once('did-finish-load', () => setTimeout(() => newTab(first, openUrl), 50));
+  return first;
+}
+
 // ---------- start ----------
 if (SMOKE) app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const root = app.getPath('userData');
   settings = new JsonStore(path.join(root, 'settings.json'), {
-    engine: 'duckduckgo', adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: true, clearOnExit: false, restoreTabs: true, accent: 'space', wallpaper: 'stars', wallpaperFile: '', wallpaperStamp: 0, connections: 16, simultaneous: 5, uploadLimit: '0',
+    adblock: true, httpsFirst: true, stripTracking: true, gpc: true, blockThirdPartyCookies: true, clearOnExit: false, startup: 'continue', startupUrl: '', homeButton: false, homeUrl: '', bookmarksBar: false, searchSuggestions: true, memorySaver: false, memorySaverMinutes: 30, colorScheme: 'system', accent: 'space', wallpaper: 'stars', wallpaperFile: '', wallpaperStamp: 0, connections: 16, simultaneous: 5, uploadLimit: '0',
     folder: path.join(app.getPath('downloads'), 'Comet Downloads'),
   });
   fs.mkdirSync(settings.get('folder'), { recursive: true });
+  // Older versions let you pick another search engine and had a "restore tabs" switch. Both are tidied away.
+  if ('engine' in settings.data) delete settings.data.engine;
+  if (settings.data.restoreTabs === false && settings.data.startup === 'continue') settings.data.startup = 'newtab';
+  delete settings.data.restoreTabs;
+  nativeTheme.themeSource = settings.get('colorScheme') || 'system';
+  settings.save();
   profiles = new Profiles(root, safeStorage);
   appsStore = new JsonStore(path.join(BASE_DATA, 'webapps', 'apps.json'), { apps: [] });
   // The old, much larger engine (16 lists) used too much memory; it is replaced by a smaller one and removed.
@@ -1047,10 +1389,11 @@ app.whenReady().then(async () => {
   const gone = uninstallArg(process.argv);
   if (gone && !SMOKE) { silentUninstall(gone).finally(() => { if (splash) splash.destroy(); setTimeout(() => app.quit(), 300); }); return; }
   const open = () => {
-    if (launchId) { if (!openAppHere(launchId)) app.quit(); } else { const c = createWindow('normal'); const u = urlArg(process.argv); if (u) newTab(c, u); }
+    if (launchId) { if (!openAppHere(launchId)) app.quit(); } else startBrowser(urlArg(process.argv));
     if (splash) setTimeout(() => splash.destroy(), 400);
   };
   if (SMOKE) return smoke();
+  setInterval(discardIdleTabs, 120000).unref();
   setTimeout(open, launchId ? 0 : Math.max(0, 1600 - (Date.now() - started)));
   app.on('second-instance', (_e, argv) => {
     const gid = uninstallArg(argv); if (gid) { silentUninstall(gid); return; }
@@ -1138,6 +1481,7 @@ async function smoke() {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 let wiped = false;
 app.on('before-quit', (e) => {
+  try { persistSessions(true); } catch (_) { /* ignore */ }
   if (!wiped && settings.get('clearOnExit')) {
     e.preventDefault(); wiped = true;
     const list = seenSessions;

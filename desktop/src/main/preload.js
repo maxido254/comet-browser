@@ -46,24 +46,44 @@ if (location.protocol === 'comet:') {
   let sent = '';
   const visible = (el) => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
   const pwFields = (root) => [...root.querySelectorAll('input[type=password]')].filter((e) => visible(e) && e.value);
+  // Sign-up and change-password forms have two or three password boxes: the NEW password is the one to keep.
+  const pickPassword = (root) => {
+    const all = pwFields(root); if (!all.length) return null;
+    const fresh = all.find((e) => /new-password/i.test(e.autocomplete || ''));
+    if (fresh) return { el: fresh, change: all.length > 1 };
+    if (all.length >= 3) return { el: all[1], change: true };
+    if (all.length === 2) return { el: all[0], change: all[0].value === all[1].value };
+    return { el: all[0], change: false };
+  };
   const userFor = (pw) => {
     const scope = pw.form || document;
     const cands = [...scope.querySelectorAll('input[type=text],input[type=email],input[type=tel],input:not([type])')].filter((e) => visible(e) && e.value && !(e.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_PRECEDING));
     return cands.length ? cands[cands.length - 1].value : '';
   };
   const report = (root) => {
-    const f = pwFields(root)[0];
-    if (!f) return;
+    const pick = pickPassword(root);
+    if (!pick) return;
+    const f = pick.el;
     const key = userFor(f) + '\u0000' + f.value;
     if (key === sent) return;
     sent = key;
     ipcRenderer.send('pw:submit', { user: userFor(f), pass: f.value });
+    // If a password box is still on the page a few seconds later, the sign-in did not work: do not offer to save.
+    setTimeout(() => { try { if ([...document.querySelectorAll('input[type=password]')].some(visible)) { ipcRenderer.send('pw:stillform'); sent = ''; } } catch (_) { /* ignore */ } }, 3800);
+  };
+  // Only real "sign in"-style buttons count: not "show password", "forgot password", "cancel" and so on.
+  const GO = /^(sign\s*in|log\s*in|login|signin|submit|continue|next|go|enter|register|sign\s*up|create|join|save|update|change|confirm|done|ok)\b/i;
+  const NOT = /(show|hide|reveal|forgot|reset|cancel|back|eye|toggle|visib)/i;
+  const isGo = (b) => {
+    if (b.type === 'submit') return !NOT.test(b.getAttribute('aria-label') || '');
+    const label = (b.value || b.textContent || b.getAttribute('aria-label') || '').trim();
+    return !!label && !NOT.test(label + ' ' + (b.className || '')) && GO.test(label);
   };
   addEventListener('submit', (e) => { try { report(e.target instanceof HTMLFormElement ? e.target : document); } catch (_) { /* ignore */ } }, true);
-  addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target && e.target.type === 'password') { try { report(e.target.form || document); } catch (_) { /* ignore */ } } }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.isTrusted && e.target && e.target.type === 'password') { try { report(e.target.form || document); } catch (_) { /* ignore */ } } }, true);
   addEventListener('click', (e) => {
-    const b = e.target && e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
-    if (b && e.isTrusted) { try { report(b.form || document); } catch (_) { /* ignore */ } }
+    const b = e.target && e.target.closest && e.target.closest('button,input[type=submit],input[type=button],[role=button]');
+    if (b && e.isTrusted && isGo(b)) { try { report(b.form || document); } catch (_) { /* ignore */ } }
   }, true);
   // Look for videos the page lists in its own tags (read-only; the page can't reach this).
   const scanVideos = () => {
@@ -77,28 +97,31 @@ if (location.protocol === 'comet:') {
   };
   if (window === window.top) { addEventListener('DOMContentLoaded', () => setTimeout(scanVideos, 600)); addEventListener('load', () => setTimeout(scanVideos, 2500)); addEventListener('play', () => setTimeout(scanVideos, 300), true); }
   // Fill when the person clicks into a login field (never silently on page load).
-  let filled = false;
+  const done = new WeakSet(); let asking = false;
+  const setVal = (inp, v) => {
+    const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    d.set.call(inp, v); inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+  };
   addEventListener('focusin', async (e) => {
     const el = e.target;
-    if (filled || !e.isTrusted || !el || el.tagName !== 'INPUT') return;
+    if (asking || !e.isTrusted || !el || el.tagName !== 'INPUT') return;
     const isPw = el.type === 'password';
     const isUser = ['text', 'email', 'tel', ''].includes(el.type || '');
     if (!isPw && !isUser) return;
-    const pw = isPw ? el : [...(el.form || document).querySelectorAll('input[type=password]')].find(visible);
-    if (!pw) return;
+    const scope = el.form || document;
+    const pw = isPw ? el : [...scope.querySelectorAll('input[type=password]')].find(visible);
+    if (!pw || done.has(pw) || /new-password/i.test(pw.autocomplete || '')) return;
+    asking = true;
     try {
-      const cred = await ipcRenderer.invoke('pw:fill');
-      if (!cred || filled) return;
-      filled = true;
-      const set = (inp, v) => {
-        const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-        d.set.call(inp, v); inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
-      };
+      const r = el.getBoundingClientRect();
+      const cred = await ipcRenderer.invoke('pw:fill', { rect: { x: r.left, y: r.top, h: r.height } });
+      if (!cred) return;
+      done.add(pw);
       if (cred.user) {
-        const u = [...(pw.form || document).querySelectorAll('input[type=text],input[type=email],input[type=tel],input:not([type])')].filter(visible).reverse().find((x) => x.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING);
-        if (u && !u.value) set(u, cred.user);
+        const u = [...scope.querySelectorAll('input[type=text],input[type=email],input[type=tel],input:not([type])')].filter(visible).reverse().find((x) => x.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING);
+        if (u) setVal(u, cred.user);
       }
-      if (!pw.value) set(pw, cred.pass);
-    } catch (_) { /* no saved login */ }
+      setVal(pw, cred.pass);
+    } catch (_) { /* no saved login */ } finally { asking = false; }
   }, true);
 }

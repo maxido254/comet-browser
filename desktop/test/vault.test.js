@@ -34,4 +34,14 @@ v3.save({ origin: 'https://b.com', user: 'u', pass: 'p' });
 assert.ok(!JSON.stringify(v3.store.data).includes('"p"'));
 v3.remove(v3.list()[0].id);
 assert.strictEqual(v3.list().length, 0);
+// update vs new, export and import
+let v4 = new Vault(path.join(dir, 'c.json'), fake);
+assert.strictEqual(v4.save({ origin: 'https://c.com', user: 'amy', pass: 'one' }), 'new');
+assert.ok(v4.hasUser('https://c.com', 'amy')); assert.ok(!v4.hasUser('https://c.com', 'zed'));
+assert.strictEqual(v4.save({ origin: 'https://c.com', user: 'amy', pass: 'two' }), 'updated');
+assert.deepStrictEqual(v4.exportAll(), [{ origin: 'https://c.com', user: 'amy', pass: 'two' }]);
+assert.strictEqual(v4.importMany([{ origin: 'https://c.com', user: 'amy', pass: 'two' }, { origin: 'https://d.com', user: '', pass: 'x' }, { origin: '', pass: 'y' }]), 1);
+assert.strictEqual(v4.list().length, 2);
+v4.neverFor('https://n.com'); assert.deepStrictEqual(v4.neverList(), ['https://n.com']);
+v4.removeNever('https://n.com'); assert.ok(!v4.isNever('https://n.com'));
 console.log('vault: all passed');

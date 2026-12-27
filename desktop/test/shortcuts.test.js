@@ -1,0 +1,42 @@
+'use strict';
+const assert = require('assert');
+const { match } = require('../src/main/shortcuts');
+const ev = (key, o = {}) => ({ type: 'keyDown', key, control: false, meta: false, shift: false, alt: false, ...o });
+
+assert.strictEqual(match(ev('t', { control: true }), 'win32'), 'newTab');
+assert.strictEqual(match(ev('T', { control: true, shift: true }), 'win32'), 'reopenTab');
+assert.strictEqual(match(ev('w', { control: true }), 'linux'), 'closeTab');
+assert.strictEqual(match(ev('Tab', { control: true }), 'win32'), 'nextTab');
+assert.strictEqual(match(ev('Tab', { control: true, shift: true }), 'win32'), 'prevTab');
+assert.strictEqual(match(ev('3', { control: true }), 'win32'), 'tab3');
+assert.strictEqual(match(ev('9', { control: true }), 'win32'), 'lastTab');
+assert.strictEqual(match(ev('l', { control: true }), 'win32'), 'focusUrl');
+assert.strictEqual(match(ev('d', { alt: true }), 'win32'), 'focusUrl');
+assert.strictEqual(match(ev('f', { control: true }), 'win32'), 'find');
+assert.strictEqual(match(ev('F3'), 'win32'), 'findNext');
+assert.strictEqual(match(ev('F3', { shift: true }), 'win32'), 'findPrev');
+assert.strictEqual(match(ev('Delete', { control: true, shift: true }), 'win32'), 'clearData');
+assert.strictEqual(match(ev('B', { control: true, shift: true }), 'win32'), 'bookmarksBar');
+assert.strictEqual(match(ev('+', { control: true, shift: true }), 'win32'), 'zoomIn');
+assert.strictEqual(match(ev('=', { control: true }), 'win32'), 'zoomIn');
+assert.strictEqual(match(ev('-', { control: true }), 'win32'), 'zoomOut');
+assert.strictEqual(match(ev('0', { control: true }), 'win32'), 'zoomReset');
+assert.strictEqual(match(ev('ArrowLeft', { alt: true }), 'win32'), 'back');
+assert.strictEqual(match(ev('Home', { alt: true }), 'win32'), 'home');
+assert.strictEqual(match(ev('F5', { control: true }), 'win32'), 'hardReload');
+assert.strictEqual(match(ev('F11'), 'win32'), 'fullscreen');
+assert.strictEqual(match(ev('u', { control: true }), 'win32'), 'viewSource');
+assert.strictEqual(match(ev('PageDown', { control: true, shift: true }), 'win32'), 'moveTabRight');
+// on a Mac the main key is Cmd
+assert.strictEqual(match(ev('t', { meta: true }), 'darwin'), 'newTab');
+assert.strictEqual(match(ev('t', { control: true }), 'darwin'), null);
+// things that must be left alone for the page and for typing
+assert.strictEqual(match(ev('c', { control: true }), 'win32'), null);
+assert.strictEqual(match(ev('v', { control: true }), 'win32'), null);
+assert.strictEqual(match(ev('a', { control: true }), 'win32'), null);
+assert.strictEqual(match(ev('t'), 'win32'), null);
+assert.strictEqual(match(ev('t', { control: true, alt: true }), 'win32'), null);
+assert.strictEqual(match({ type: 'keyUp', key: 't', control: true }, 'win32'), null);
+assert.strictEqual(match(ev('t', { control: true, isAutoRepeat: true }), 'win32'), null);
+assert.strictEqual(match(ev('=', { control: true, isAutoRepeat: true }), 'win32'), 'zoomIn');
+console.log('shortcuts: all passed');

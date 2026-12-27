@@ -1,7 +1,7 @@
 'use strict';
 const C = window.comet;
 $('#si').innerHTML = icon('search');
-let info = null; let engines = {};
+let info = null;
 function greet(name) {
   const hr = new Date().getHours(); const g = hr < 5 ? 'Good evening' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
   return g + (name ? ', ' + name : '');
@@ -27,11 +27,10 @@ function addBox() {
 }
 (async () => {
   info = await C.invoke('app:info');
-  const st = await C.invoke('settings:get'); engines = st.engines;
   $('#greet').textContent = greet(info.kind === 'normal' ? info.profile.name : '');
-  $('#q').placeholder = 'Search with Comet or enter address';
-  if (info.kind === 'tor') { $('#note').hidden = false; $('#note').innerHTML = '<b>Tor window.</b> Your traffic goes through the Tor network. Nothing is saved when you close this window. This is not the Tor Browser: it does not hide browser details such as screen size, so avoid logging in to accounts that know who you are.'; }
-  if (info.kind === 'private') { $('#note').hidden = false; $('#note').innerHTML = '<b>Private window.</b> History, cookies and passwords are not kept after you close it.'; }
+  $('#q').placeholder = 'Search Google or type a web address';
+  if (info.kind === 'tor') { $('#note').hidden = false; $('#note').innerHTML = '<b>Tor window.</b> Your traffic goes through the Tor network, and nothing is saved when you close this window. This isn\u2019t the Tor Browser, so it doesn\u2019t hide things like your screen size. Try not to sign in to accounts that know who you are.'; }
+  if (info.kind === 'private') { $('#note').hidden = false; $('#note').innerHTML = '<b>Private window.</b> Your history, cookies and passwords are forgotten when you close it.'; }
   $('#foot').innerHTML = 'Comet — Version ' + info.version + ' (64-bit) • <a href="#" id="pv">Privacy</a> • <a href="#" id="st">Settings</a>';
   $('#st').onclick = (e) => { e.preventDefault(); C.invoke('nav:go', 'comet://settings'); };
   $('#pv').onclick = (e) => { e.preventDefault(); C.invoke('nav:go', 'comet://settings#privacy'); };

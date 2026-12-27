@@ -41,8 +41,8 @@ class Vault {
     return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
   }
   setupMaster(pw) {
-    if (String(pw).length < 6) throw new Error('Use at least 6 characters.');
-    if (this.mode === 'master') throw new Error('A master password is already set.');
+    if (String(pw).length < 6) throw new Error('Please use at least 6 characters.');
+    if (this.mode === 'master') throw new Error('You already have a master password.');
     const items = this.store.get('items');
     if (items.length && this.mode === 'os') {
       // switching from OS protection: re-seal everything under the new key
@@ -79,30 +79,52 @@ class Vault {
     return this.open(this.key, b64);
   }
   list() {
-    return this.store.get('items').map((i) => ({ id: i.id, origin: i.origin, user: i.user, created: i.created }));
+    return this.store.get('items').map((i) => ({ id: i.id, origin: i.origin, user: i.user, created: i.created, updated: i.updated || i.created }));
   }
   forOrigin(origin) { return this.list().filter((i) => i.origin === origin); }
+  // Returns 'new' or 'updated'.
   save({ origin, user, pass }) {
-    if (!this.ready()) throw new Error('Vault is locked.');
-    if (!origin || !pass) throw new Error('Nothing to save.');
+    if (!this.ready()) throw new Error('Your passwords are locked. Unlock them first.');
+    if (!origin || !pass) throw new Error('There is nothing to save yet.');
     const items = this.store.get('items');
-    const found = items.find((i) => i.origin === origin && i.user === user);
-    if (found) { found.pass = this.encrypt(pass); found.updated = Date.now(); }
-    else items.push({ id: crypto.randomUUID(), origin, user: user || '', pass: this.encrypt(pass), created: Date.now() });
+    const found = items.find((i) => i.origin === origin && i.user === (user || ''));
+    if (found) { found.pass = this.encrypt(pass); found.updated = Date.now(); this.store.save(); return 'updated'; }
+    items.push({ id: crypto.randomUUID(), origin, user: user || '', pass: this.encrypt(pass), created: Date.now() });
     this.store.save();
+    return 'new';
+  }
+  // Is there already a login for this site and user (with any password)? Used to say "Update" instead of "Save".
+  hasUser(origin, user) { return this.store.get('items').some((i) => i.origin === origin && i.user === (user || '')); }
+  // Everything saved, in the clear, for export. The caller must make sure the person asked for it.
+  exportAll() {
+    if (!this.ready()) throw new Error('Your passwords are locked. Unlock them first.');
+    return this.store.get('items').map((i) => ({ origin: i.origin, user: i.user, pass: this.decrypt(i.pass) }));
+  }
+  // list: [{origin, user, pass}]. Returns how many were new or changed.
+  importMany(list) {
+    if (!this.ready()) throw new Error('Your passwords are locked. Unlock them first.');
+    let n = 0;
+    for (const x of list) {
+      if (!x || !x.origin || !x.pass) continue;
+      if (this.has(x.origin, x.user || '', x.pass)) continue;
+      this.save({ origin: x.origin, user: x.user || '', pass: x.pass }); n++;
+    }
+    return n;
   }
   reveal(id) {
-    if (!this.ready()) throw new Error('Vault is locked.');
+    if (!this.ready()) throw new Error('Your passwords are locked. Unlock them first.');
     const it = this.store.get('items').find((i) => i.id === id);
     return it ? this.decrypt(it.pass) : null;
   }
   has(origin, user, pass) {
     if (!this.ready()) return false;
-    const it = this.store.get('items').find((i) => i.origin === origin && i.user === user);
+    const it = this.store.get('items').find((i) => i.origin === origin && i.user === (user || ''));
     if (!it) return false;
     try { return this.decrypt(it.pass) === pass; } catch (_) { return false; }
   }
   remove(id) { this.store.data.items = this.store.get('items').filter((i) => i.id !== id); this.store.save(); }
+  neverList() { return this.store.get('never', []).slice(); }
+  removeNever(origin) { this.store.set('never', this.store.get('never', []).filter((o) => o !== origin)); }
   neverFor(origin) { const n = this.store.get('never', []); if (!n.includes(origin)) { n.push(origin); this.store.set('never', n); } }
   isNever(origin) { return this.store.get('never', []).includes(origin); }
 }
