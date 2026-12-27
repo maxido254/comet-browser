@@ -16,14 +16,11 @@ jlibtorrent method names. Check the jlibtorrent version on Maven Central first.
 
 ## Search
 
-No server is needed: Comet sends your search to an engine you pick in Settings.
+No server is needed: Comet searches with Google, on Android and on PC.
 
-- **Comet Search** (the default) is Google's web results without the extras. **Google**, **DuckDuckGo**,
-  **Bing**, **Brave Search** and a **custom address** (use `%s` where the words go) are also there.
-- Suggestions while you type come from Google's public suggest service, only when Google or Comet
-  Search is selected, and never in incognito.
-- Quick searches in the address bar: `yt lofi`, `w mars`, `gh okhttp`, `maps pizza`, `img cats`, `g`, `ddg`.
-- A real search engine of your own (its own crawler and index) needs servers. Comet is the front end.
+- Suggestions while you type come from Google's public suggest service, and never in incognito.
+  You can switch them off in Settings.
+- Quick searches in the address bar: `yt lofi`, `w mars`, `gh okhttp`, `maps pizza`, `img cats`, `g`.
 
 ## Ad blocker
 

@@ -160,6 +160,9 @@ class BrowserHost(val activity: ComponentActivity) {
      * (it only loads when they open it).
      */
     fun newTab(input: String? = null, incognito: Boolean = false, background: Boolean = false): BrowserTab {
+        // The tab being left counts as just used, so it is never the one freed to make room (a pop-up
+        // sign-in still needs the page that opened it).
+        tabs.getOrNull(currentIndex)?.lastUsed = System.currentTimeMillis()
         val tab = BrowserTab(activity, this, incognito)
         tabs.add(tab)
         if (!background) currentIndex = tabs.lastIndex

@@ -133,6 +133,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         host.saveSession()
+        // Write cookies to disk now, so staying signed in survives the app being closed from Recents.
+        try { android.webkit.CookieManager.getInstance().flush() } catch (_: Exception) { }
         super.onStop()
     }
 
