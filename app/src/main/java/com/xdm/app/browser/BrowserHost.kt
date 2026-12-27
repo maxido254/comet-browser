@@ -109,7 +109,7 @@ class BrowserHost(val activity: ComponentActivity) {
         val normal = tabs.filter { !it.incognito }
         val arr = JSONArray()
         normal.takeLast(MAX_SAVED_TABS).forEach { t ->
-            arr.put(JSONObject().put("u", if (t.url.startsWith("http")) t.url else "").put("t", t.title))
+            arr.put(JSONObject().put("u", if (t.url.startsWith("http")) t.url else "").put("t", t.title).also { t.writeState(it) })
         }
         val cur = tabs.getOrNull(currentIndex)
         val at = normal.takeLast(MAX_SAVED_TABS).indexOf(cur).let { if (it < 0) arr.length() - 1 else it }
@@ -137,9 +137,10 @@ class BrowserHost(val activity: ComponentActivity) {
                 for (i in 0 until old.length()) list.add(old.getString(i) to "")
             }
             if (list.isEmpty()) return false
-            list.forEach { (u, t) ->
+            list.forEachIndexed { i, (u, t) ->
                 val tab = BrowserTab(activity, this, false)
                 tab.restore(u, t)
+                if (saved != null) tab.readState(JSONArray(saved).getJSONObject(i))
                 tabs.add(tab)
             }
             currentIndex = sessionPrefs.getInt("index2", sessionPrefs.getInt("index", 0)).coerceIn(0, tabs.lastIndex)

@@ -171,8 +171,61 @@ class BrowserTab(
         mobileUa = w.settings.userAgentString
         configure(w)
         if (desktop) w.settings.userAgentString = DESKTOP_UA
-        restoreUrl?.let { restoreUrl = null; w.loadUrl(it) }
+        restoreUrl?.let { restoreUrl = null; if (!restoreHistory(w)) w.loadUrl(it) }
         return w
+    }
+
+    /** Back/forward list and scroll position carried over from before a restart or unload. */
+    private var savedState: ByteArray? = null
+    private var savedScroll = 0
+    private var pendingScroll = 0
+
+    private fun capture() {
+        val w = _web ?: return
+        savedScroll = w.scrollY
+        val parcel = android.os.Parcel.obtain()
+        try {
+            val bundle = android.os.Bundle()
+            savedState = if (w.saveState(bundle) == null) null else { parcel.writeBundle(bundle); parcel.marshall() }
+        } catch (_: Exception) {
+            savedState = null
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    private fun restoreHistory(w: WebView): Boolean {
+        val bytes = savedState ?: return false
+        val parcel = android.os.Parcel.obtain()
+        return try {
+            parcel.unmarshall(bytes, 0, bytes.size)
+            parcel.setDataPosition(0)
+            val bundle = parcel.readBundle(WebView::class.java.classLoader)
+            val ok = bundle != null && w.restoreState(bundle) != null
+            if (ok) pendingScroll = savedScroll
+            ok
+        } catch (_: Exception) {
+            false
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    fun writeState(o: org.json.JSONObject) {
+        if (!url.startsWith("http")) return
+        capture()
+        o.put("y", savedScroll)
+        val bytes = savedState ?: return
+        if (bytes.size <= 100_000) o.put("h", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+    }
+
+    fun readState(o: org.json.JSONObject) {
+        savedScroll = o.optInt("y")
+        savedState = try {
+            o.optString("h").takeIf { it.isNotEmpty() }?.let { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Fills in a tab from the last session without building a page. It loads when first shown. */
@@ -346,6 +399,9 @@ class BrowserTab(
             }
 
             override fun onPageFinished(view: WebView, u: String?) {
+                val y = pendingScroll
+                pendingScroll = 0
+                if (y > 0) view.postDelayed({ view.scrollTo(0, y) }, 400)
                 sync(u)
                 AdBlocker.cosmeticScript(pageHost)?.let { view.evaluateJavascript(it, null) }
                 applyDesktopViewport(view)
@@ -474,6 +530,7 @@ class BrowserTab(
     fun load(input: String) {
         restoreUrl = null
         web.loadUrl(Omnibox.resolve(input))
+        pendingScroll = 0
     }
 
     /** The home screen is drawn natively, so a start tab is just a blank page underneath it. */
@@ -677,6 +734,7 @@ class BrowserTab(
         main.removeCallbacks(checkLogin)
         scanHandler.removeCallbacksAndMessages(null)
         restoreUrl = if (url.startsWith("http")) url else null
+        capture()
         w.stopLoading()
         (w.parent as? ViewGroup)?.removeView(w)
         w.destroy()
