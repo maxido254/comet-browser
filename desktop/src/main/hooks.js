@@ -68,7 +68,7 @@ class Hooks {
         if (d.resourceType === 'mainFrame') {
           if (st.stripTracking) { const c = cleanUrl(d.url); if (c) return cb({ redirectURL: c }); }
           if (st.httpsFirst) { const up = upgradeUrl(d.url); if (up) { this.onUpgrade(d.webContentsId, up, d.url); return cb({ redirectURL: up }); } }
-        } else if (st.adblock) {
+        } else if (st.adblock && !(st.shieldOff || []).includes(((u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return ''; } })(this.topUrl(d.webContentsId) || d.referrer))) {
           if (this.adblock && this.adblock.ready) {
             if (/^https?:/i.test(d.url)) {
               const r = this.adblock.match(d.url, this.topUrl(d.webContentsId) || d.referrer, d.resourceType);

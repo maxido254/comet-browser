@@ -62,6 +62,8 @@ let tabSeq = 1;
 const resBin = () => (app.isPackaged ? path.join(process.resourcesPath, 'bin') : path.join(__dirname, '..', '..', 'resources', 'bin'));
 const trackersFile = () => (app.isPackaged ? path.join(process.resourcesPath, 'trackers.txt') : path.join(__dirname, '..', '..', 'resources', 'trackers.txt'));
 const getSettings = () => settings.data;
+const shieldHost = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.hostname.replace(/^www\./, '') : ''; } catch (_) { return ''; } };
+const shieldOn = (u) => !!settings.get('adblock') && !(settings.get('shieldOff') || []).includes(shieldHost(u));
 
 async function askDuplicate({ name, sameUrl }) {
   const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
@@ -337,7 +339,7 @@ function newTab(ctx, input, activate = true, lazy = false, opts = null) {
   tab.lastInput = 0;
   w.on('before-input-event', (e, input) => { if (input.type === 'mouseDown' || input.type === 'keyDown') { tab.lastInput = Date.now(); hideDlPop(ctx); } });
   const adNav = (url) => {
-    if (!settings.get('adblock') || !adblock.ready || !/^https?:/i.test(url)) return false;
+    if (!shieldOn(tab.url) || !adblock.ready || !/^https?:/i.test(url)) return false;
     const src = tab.url || undefined;
     if (adblock.match(url, src, 'main_frame') || adblock.match(url, src, 'sub_frame')) { tab.blocked++; pushState(ctx); return true; }
     return false;
@@ -346,7 +348,7 @@ function newTab(ctx, input, activate = true, lazy = false, opts = null) {
   w.on('will-navigate', (e, url) => { if (adNav(url)) { e.preventDefault(); return; } if (/^magnet:/i.test(url)) { e.preventDefault(); offerMagnet(ctx, url); } else if (/^(mailto|tel):/i.test(url)) { e.preventDefault(); if (Date.now() - tab.lastInput < 2500) shell.openExternal(url).catch(() => {}); } else if (!/^(https?|comet|file|about|blob|data|view-source):/i.test(url)) e.preventDefault(); });
   w.setWindowOpenHandler(({ url, disposition }) => {
     if (/^magnet:/i.test(url)) { offerMagnet(ctx, url); return { action: 'deny' }; }
-    if (settings.get('adblock') && /^https?:/i.test(url) && (Date.now() - tab.lastInput > 2500 || adNav(url))) { tab.blocked++; pushState(ctx); return { action: 'deny' }; }
+    if (shieldOn(tab.url) && /^https?:/i.test(url) && (Date.now() - tab.lastInput > 2500 || adNav(url))) { tab.blocked++; pushState(ctx); return { action: 'deny' }; }
     // An installed app keeps sign-in pop-ups ("Continue with Google") as real pop-up windows.
     if (ctx.app && /^https?:/i.test(url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, parent: ctx.win, width: 520, height: 720 } };
     // middle-click and Ctrl+click open quietly in the background, like other browsers
@@ -639,7 +641,7 @@ function registerIpc() {
   ipcMain.on('adblock:inject', (e) => {
     e.returnValue = null;
     try {
-      const o = ctxFor(e); if (!o || o.role !== 'tab' || !settings.get('adblock') || !e.senderFrame) return;
+      const o = ctxFor(e); if (!o || o.role !== 'tab' || !e.senderFrame || !shieldOn(e.sender.getURL())) return;
       const res = adblock.cosmetics(e.senderFrame.url, siteOf) || { styles: '', scripts: [] };
       try { if (yt.isYoutube(new URL(e.senderFrame.url).hostname)) res.scripts = [yt.SCRIPT, ...res.scripts]; } catch (_) { /* ignore */ }
       e.returnValue = res;
@@ -647,7 +649,7 @@ function registerIpc() {
   });
   ipcMain.handle('adblock:dom', (e, d) => {
     try {
-      const o = ctxFor(e); if (!o || o.role !== 'tab' || !settings.get('adblock') || !e.senderFrame) return '';
+      const o = ctxFor(e); if (!o || o.role !== 'tab' || !e.senderFrame || !shieldOn(e.sender.getURL())) return '';
       return adblock.domCosmetics(e.senderFrame.url, siteOf, d);
     } catch (_) { return ''; }
   });
@@ -938,10 +940,16 @@ function registerIpc() {
   });
   handle('menu:shield', (ctx, e, x, y) => {
     const n = ctx.active ? ctx.active.blocked : 0;
+    const host = shieldHost(ctx.active && ctx.active.view.webContents.getURL());
     Menu.buildFromTemplate([
       { label: n ? `${n} ads and trackers blocked on this page` : 'Nothing blocked on this page', enabled: false },
       { type: 'separator' },
       { label: 'Block ads and trackers', type: 'checkbox', checked: !!settings.get('adblock'), click: (mi) => { settings.set('adblock', mi.checked); for (const c of ctxs.values()) pushState(c); } },
+      { label: host ? 'Allow ads on ' + host : 'Allow ads on this site', type: 'checkbox', enabled: !!host && !!settings.get('adblock'), checked: (settings.get('shieldOff') || []).includes(host), click: (mi) => {
+        const rest = (settings.get('shieldOff') || []).filter((h) => h !== host);
+        settings.set('shieldOff', mi.checked ? [...rest, host] : rest);
+        if (ctx.active) ctx.active.view.webContents.reload();
+      } },
       { label: 'Privacy settings…', click: () => openInternal(ctx, 'comet://settings#privacy') },
     ]).popup({ window: ctx.win, x: Math.round(x), y: Math.round(y) });
   });
