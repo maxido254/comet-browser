@@ -236,6 +236,7 @@ class MenuState(
     val adsAllowedHere: Boolean,
     val blocked: Int,
     val downloads: Int,
+    val canReopen: Boolean = false,
 )
 
 class MenuActions(
@@ -257,6 +258,9 @@ class MenuActions(
     val adBlock: () -> Unit,
     val allowSite: () -> Unit,
     val clearData: () -> Unit,
+    val print: () -> Unit,
+    val reopen: () -> Unit,
+    val homeScreen: () -> Unit,
     val settings: () -> Unit,
     val about: () -> Unit,
 )
@@ -315,6 +319,7 @@ fun MenuSheet(visible: Boolean, s: MenuState, a: MenuActions, onDismiss: () -> U
                     HorizontalDivider(color = cs.outlineVariant)
                     MenuRow(Ic.PLUS, "New tab") { act(a.newTab) }
                     MenuRow(Ic.PLUS, "New incognito tab") { act(a.newIncognito) }
+                    MenuRow(Ic.TABS, "Reopen closed tab", null, enabled = s.canReopen) { act(a.reopen) }
                     MenuRow(
                         Ic.DOWNLOAD, "Downloads",
                         if (s.downloads > 0) "${s.downloads} in progress" else null,
@@ -328,6 +333,8 @@ fun MenuSheet(visible: Boolean, s: MenuState, a: MenuActions, onDismiss: () -> U
                         null,
                         enabled = !s.isStart,
                     ) { act(a.shortcut) }
+                    MenuRow(Ic.PLUS, "Add to phone home screen", null, enabled = !s.isStart) { act(a.homeScreen) }
+                    MenuRow(Ic.SHARE, "Print or save as PDF", null, enabled = !s.isStart) { act(a.print) }
                     HorizontalDivider(color = cs.outlineVariant)
                     MenuRow(
                         Ic.GRID, "Desktop site", null,

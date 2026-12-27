@@ -27,6 +27,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,9 +67,22 @@ fun TabsPage(host: BrowserHost, onDone: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             itemsIndexed(host.tabs, key = { _, t -> t.id }) { i, t ->
-                TabCard(t, selected = i == host.currentIndex, onOpen = { host.currentIndex = i; onDone() }) {
+                TabCard(t, selected = i == host.currentIndex, onOpen = { host.select(i); onDone() }) {
                     host.closeTab(i)
                 }
+            }
+        }
+        host.justClosed?.let { closed ->
+            LaunchedEffect(closed) {
+                delay(6000)
+                if (host.justClosed === closed) host.justClosed = null
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp).background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp)).padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Tab closed", modifier = Modifier.weight(1f), fontSize = 14.sp)
+                TextButton(onClick = { host.reopenClosed(); onDone() }) { Text("Undo") }
             }
         }
         Row(

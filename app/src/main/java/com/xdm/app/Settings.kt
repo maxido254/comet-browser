@@ -14,20 +14,9 @@ import com.xdm.app.browser.AdBlocker
  * After changing any field, call [save].
  */
 object Settings {
-    data class Engine(val id: String, val name: String, val template: String)
+    /** Comet searches with Google. There is no other engine to pick. */
+    private const val SEARCH_URL = "https://www.google.com/search?q=%s"
 
-    /** %s is replaced with the search words. */
-    val engines = listOf(
-        Engine("comet", "Comet Search (Google, web results only)", "https://www.google.com/search?q=%s&udm=14"),
-        Engine("google", "Google", "https://www.google.com/search?q=%s"),
-        Engine("ddg", "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
-        Engine("bing", "Bing", "https://www.bing.com/search?q=%s"),
-        Engine("brave", "Brave Search", "https://search.brave.com/search?q=%s"),
-        Engine("custom", "Custom address", ""),
-    )
-
-    var engineId by mutableStateOf("comet")
-    var customTemplate by mutableStateOf("")
     var suggestions by mutableStateOf(true)
     var darkPages by mutableStateOf(false)
     var httpsUpgrade by mutableStateOf(true)
@@ -43,6 +32,10 @@ object Settings {
     var autoUpdateLists by mutableStateOf(true)
     var autoTune by mutableStateOf(true)
     var defaultConnections by mutableIntStateOf(16)
+
+    // Passwords and page comfort
+    var savePasswords by mutableStateOf(true)
+    var textZoom by mutableIntStateOf(100) // percent, like Chrome's "Text scaling"
 
     // Home screen
     var newsOn by mutableStateOf(true)
@@ -62,8 +55,8 @@ object Settings {
     fun init(ctx: Context) {
         if (::prefs.isInitialized) return
         prefs = ctx.applicationContext.getSharedPreferences("comet_settings", Context.MODE_PRIVATE)
-        engineId = prefs.getString("engine", "comet") ?: "comet"
-        customTemplate = prefs.getString("custom", "") ?: ""
+        // Older versions let people pick another engine. Everyone searches with Google now.
+        if (prefs.contains("engine") || prefs.contains("custom")) prefs.edit().remove("engine").remove("custom").apply()
         suggestions = prefs.getBoolean("suggestions", true)
         darkPages = if (prefs.contains("dark")) prefs.getBoolean("dark", false)
             else (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -81,6 +74,8 @@ object Settings {
         autoUpdateLists = prefs.getBoolean("autoupdate", true)
         autoTune = prefs.getBoolean("autotune", true)
         defaultConnections = prefs.getInt("connections", 16).coerceIn(1, 32)
+        savePasswords = prefs.getBoolean("savePasswords", true)
+        textZoom = prefs.getInt("textZoom", 100).coerceIn(50, 200)
         newsOn = prefs.getBoolean("newsOn", true)
         newsFeed = prefs.getString("newsFeed", "top") ?: "top"
         aiMode = "local"
@@ -97,8 +92,6 @@ object Settings {
     fun save() {
         push()
         prefs.edit()
-            .putString("engine", engineId)
-            .putString("custom", customTemplate)
             .putBoolean("suggestions", suggestions)
             .putBoolean("dark", darkPages)
             .putBoolean("https", httpsUpgrade)
@@ -114,6 +107,8 @@ object Settings {
             .putBoolean("autoupdate", autoUpdateLists)
             .putBoolean("autotune", autoTune)
             .putInt("connections", defaultConnections)
+            .putBoolean("savePasswords", savePasswords)
+            .putInt("textZoom", textZoom)
             .putBoolean("newsOn", newsOn)
             .putString("newsFeed", newsFeed)
             .putString("aiMode", aiMode)
@@ -145,20 +140,8 @@ object Settings {
         AdBlocker.cosmetic = cosmetic
     }
 
-    /** The address template of the engine in use. Falls back to Google if a custom one is unusable. */
-    fun template(): String {
-        val t = if (engineId == "custom") customTemplate.trim()
-        else engines.firstOrNull { it.id == engineId }?.template ?: ""
-        return if (t.contains("%s") && (t.startsWith("http://") || t.startsWith("https://"))) t
-        else engines.first { it.id == "google" }.template
-    }
+    fun searchUrl(query: String): String = SEARCH_URL.replace("%s", Uri.encode(query))
 
-    fun engineName(): String =
-        if (engineId == "custom" && template() == customTemplate.trim()) "your custom engine"
-        else engines.firstOrNull { it.id == engineId }?.name?.substringBefore(" (") ?: "Google"
-
-    fun searchUrl(query: String): String = template().replace("%s", Uri.encode(query))
-
-    /** Suggestions come from Google, so they are only offered when Google is the engine. */
-    fun suggestionsOn(): Boolean = suggestions && (engineId == "google" || engineId == "comet")
+    /** Suggestions come from Google, which is the only engine. */
+    fun suggestionsOn(): Boolean = suggestions
 }

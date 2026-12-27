@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Launch.OPEN_AI) Launch.openAi = true
         AdBlocker.init(this)
         Library.init(this)
+        Vault.init(this)
+        com.xdm.app.browser.SitePerms.init(this)
         DownloadHub.init(this, dir)
         DownloadHub.resumeInterrupted()
         host = BrowserHost(this)
@@ -125,10 +127,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // Low on memory: let background tabs give back their caches before the system closes the app.
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            host.tabs.forEachIndexed { i, t -> if (i != host.currentIndex) try { t.web.clearCache(false) } catch (_: Exception) { } }
-        }
+        // Low on memory: tabs in the background let go of their pages before Android has to close the app.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) host.trim(aggressive = true)
     }
 
     override fun onStop() {
@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page { BROWSER, TABS, DOWNLOADS, TORRENTS, LIBRARY, AI, SETTINGS, ABOUT }
+private enum class Page { BROWSER, TABS, DOWNLOADS, TORRENTS, LIBRARY, AI, SETTINGS, ABOUT, PASSWORDS, SITES }
 
 // ---- splash ------------------------------------------------------------------------------
 
@@ -238,6 +238,7 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
         when {
             host.customView != null -> host.hideCustomView()
             finding -> { tab.endFind(); finding = false }
+            page == Page.PASSWORDS || page == Page.SITES -> page = Page.SETTINGS
             page != Page.BROWSER -> page = Page.BROWSER
             tab.canGoBack -> tab.web.goBack()
             host.tabs.size > 1 -> host.closeTab(host.currentIndex)
@@ -273,7 +274,9 @@ private fun App(host: BrowserHost, exit: () -> Unit) {
                 onPickConsumed = { autoPick = false },
                 onBack = { page = Page.BROWSER },
             )
-            Page.SETTINGS -> SettingsPage(host) { page = Page.BROWSER }
+            Page.SETTINGS -> SettingsPage(host, { page = Page.BROWSER }, { page = Page.PASSWORDS }, { page = Page.SITES })
+            Page.PASSWORDS -> PasswordsPage({ page = Page.SETTINGS }) { site -> host.go(site); page = Page.BROWSER }
+            Page.SITES -> SitePermissionsPage { page = Page.SETTINGS }
             Page.ABOUT -> AboutPage { page = Page.BROWSER }
         }
         host.customView?.let { v ->
@@ -315,6 +318,8 @@ private fun BrowserPage(
     var editing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<Suggestion>()) }
+    var clearing by remember { mutableStateOf(false) }
+    val pageCtx = LocalContext.current
     val downloads by DownloadHub.items.collectAsState()
     val active = downloads.count { it.state == DownloadHub.State.RUNNING || it.state == DownloadHub.State.QUEUED }
     val bookmarked = !tab.isStart && Library.isBookmarked(tab.url)
@@ -368,7 +373,10 @@ private fun BrowserPage(
             AdBlocker.toggleSite(tab.siteHost)
             tab.web.reload()
         },
-        clearData = { host.clearData() },
+        clearData = { clearing = true },
+        print = { tab.print() },
+        reopen = { host.reopenClosed() },
+        homeScreen = { pinToHomeScreen(pageCtx, tab.title.ifBlank { display }, tab.url) },
         settings = onSettings,
         about = onAbout,
     )
@@ -442,6 +450,8 @@ private fun BrowserPage(
                 }
             }
 
+            VaultBars(tab)
+
             if (!imeUp) {
                 VideoDock(tab) { v ->
                     host.onDownload(
@@ -483,10 +493,39 @@ private fun BrowserPage(
                 adsAllowedHere = adsAllowedHere,
                 blocked = tab.blocked,
                 downloads = active,
+                canReopen = host.closedCount > 0,
             ),
             a = actions,
             onDismiss = { menu = false },
         )
+        BrowserOverlays(host)
+        if (clearing) {
+            ClearDataDialog(
+                onClear = { h, c, k -> host.clearData(h, c, k) },
+                onDismiss = { clearing = false },
+            )
+        }
+    }
+}
+
+/** Puts a shortcut to the page on the phone's own home screen. */
+private fun pinToHomeScreen(ctx: android.content.Context, title: String, url: String) {
+    try {
+        if (!url.startsWith("http") ||
+            !androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)
+        ) {
+            android.widget.Toast.makeText(ctx, "Your launcher can\u2019t add this shortcut.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val open = Intent(Intent.ACTION_VIEW, Uri.parse(url), ctx, MainActivity::class.java)
+        val info = androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "site-" + url.hashCode())
+            .setShortLabel(title.take(24).ifBlank { "Comet" })
+            .setIntent(open)
+            .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(ctx, R.mipmap.ic_launcher))
+            .build()
+        androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(ctx, info, null)
+    } catch (_: Exception) {
+        android.widget.Toast.makeText(ctx, "Couldn\u2019t add the shortcut.", android.widget.Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -536,7 +575,10 @@ private fun WebHost(tab: BrowserTab) {
     AndroidView(
         factory = { FrameLayout(it) },
         update = { container ->
-            if (container.getChildAt(0) !== tab.web) {
+            if (tab.isStart && !tab.hasWeb) {
+                // A home-screen tab has no page yet, so there is nothing to attach.
+                container.removeAllViews()
+            } else if (container.getChildAt(0) !== tab.web) {
                 container.removeAllViews()
                 (tab.web.parent as? ViewGroup)?.removeView(tab.web)
                 container.addView(
@@ -572,7 +614,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
+private fun SettingsPage(host: BrowserHost, onBack: () -> Unit, onPasswords: () -> Unit, onSites: () -> Unit) {
     val ads = AdBlocker
     var connections by remember { mutableFloatStateOf(Settings.defaultConnections.toFloat()) }
 
@@ -585,36 +627,36 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
         }
 
         item { SectionTitle("Search") }
-        items(Settings.engines) { e ->
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(
-                    selected = Settings.engineId == e.id,
-                    onClick = { Settings.engineId = e.id; Settings.save() },
-                )
-                Text(e.name)
-            }
-        }
-        if (Settings.engineId == "custom") {
-            item {
-                OutlinedTextField(
-                    value = Settings.customTemplate,
-                    onValueChange = { Settings.customTemplate = it; Settings.save() },
-                    label = { Text("Search address, with %s for the words") },
-                    placeholder = { Text("https://example.com/search?q=%s") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        item {
+            Text(
+                "Comet searches with Google.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         item {
             SettingSwitch(
                 "Search suggestions",
-                null,
+                "Show ideas as you type in the address bar",
                 Settings.suggestions,
             ) { Settings.suggestions = it; Settings.save() }
+        }
+
+        item { SectionTitle("Passwords and privacy") }
+        item {
+            SettingSwitch(
+                "Offer to save passwords",
+                "Comet asks after you sign in, and keeps them locked on this phone",
+                Settings.savePasswords,
+            ) { Settings.savePasswords = it; Settings.save() }
+        }
+        item {
+            OutlinedButton(onClick = onPasswords, modifier = Modifier.fillMaxWidth()) {
+                Text("Saved passwords (${Vault.logins.size})")
+            }
+        }
+        item {
+            OutlinedButton(onClick = onSites, modifier = Modifier.fillMaxWidth()) { Text("Site permissions") }
         }
 
         item { SectionTitle("Ad blocker") }
@@ -665,6 +707,22 @@ private fun SettingsPage(host: BrowserHost, onBack: () -> Unit) {
         }
 
         item { SectionTitle("Browsing") }
+        item {
+            var zoom by remember { mutableFloatStateOf(Settings.textZoom.toFloat()) }
+            Column {
+                Text("Text size: ${zoom.toInt()}%")
+                Slider(
+                    value = zoom,
+                    onValueChange = { zoom = it },
+                    onValueChangeFinished = {
+                        Settings.textZoom = (Math.round(zoom / 10f) * 10).coerceIn(50, 200)
+                        Settings.save()
+                        host.applyTextSizeToAll()
+                    },
+                    valueRange = 50f..200f,
+                )
+            }
+        }
         item {
             SettingSwitch("Dark pages", null, Settings.darkPages) {
                 Settings.darkPages = it; Settings.save(); host.applyDarkToAll()

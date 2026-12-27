@@ -4,10 +4,20 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -20,6 +30,9 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import org.json.JSONObject
+import com.xdm.app.Vault
+import com.xdm.app.VaultScript
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import androidx.webkit.Profile
@@ -48,7 +61,7 @@ class DownloadRequest(
 )
 
 object Omnibox {
-    /** Quick searches: type "yt lofi" to search YouTube without changing your engine. */
+    /** Quick searches: type "yt lofi" to search YouTube straight from the address bar. */
     private val shortcuts = mapOf(
         "g" to "https://www.google.com/search?q=%s",
         "yt" to "https://www.youtube.com/results?search_query=%s",
@@ -56,7 +69,6 @@ object Omnibox {
         "gh" to "https://github.com/search?q=%s",
         "maps" to "https://www.google.com/maps/search/%s",
         "img" to "https://www.google.com/search?tbm=isch&q=%s",
-        "ddg" to "https://duckduckgo.com/?q=%s",
     )
 
     /** Turns what the user typed into a URL: addresses get https, anything else becomes a search. */
@@ -96,7 +108,32 @@ class BrowserTab(
     var findIndex by mutableIntStateOf(0)
     var findCount by mutableIntStateOf(0)
 
-    val web = WebView(context)
+    private val ctx: Context = context
+    private var _web: WebView? = null
+
+    /** The page. It is built the first time it is needed, so tabs that are only listed cost almost nothing. */
+    val web: WebView get() = _web ?: createWeb()
+
+    /** True while a page is loaded in memory for this tab. */
+    var hasWeb by mutableStateOf(false)
+        private set
+
+    /** Address to open the first time a restored (or unloaded) tab is shown. */
+    private var restoreUrl: String? = null
+
+    @Volatile var lastUsed = System.currentTimeMillis()
+
+    /** A sign-in worth saving, shown as a bar under the page. */
+    class SavePrompt(val origin: String, val user: String, val pass: String, val update: Boolean)
+    var savePrompt by mutableStateOf<SavePrompt?>(null)
+
+    /** Saved sign-ins that can be filled into the page the person just tapped. */
+    class FillOffer(val origin: String, val logins: List<Vault.Login>)
+    var fillOffer by mutableStateOf<FillOffer?>(null)
+
+    private class PendingLogin(val origin: String, val user: String, val pass: String, val time: Long)
+    private var pendingLogin: PendingLogin? = null
+    private val main = Handler(Looper.getMainLooper())
 
     /** Host of the page being shown. Read from the request thread, so it is kept as a plain field. */
     @Volatile private var pageHost: String? = null
@@ -108,35 +145,54 @@ class BrowserTab(
     /** Set for an incognito tab running in its own profile. Null means it shares the normal one. */
     private var profile: Profile? = null
 
-    init {
+    /** True when this tab's cookies and site data really are separate from normal tabs. */
+    val isolated: Boolean
+        get() = if (_web != null) profile != null
+        else incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    private var mobileUa: String = ""
+
+    val isStart: Boolean get() = url.isEmpty() || url == "about:blank"
+
+    private fun createWeb(): WebView {
+        val w = WebView(ctx)
+        _web = w
+        hasWeb = true
         // The profile has to be chosen before the WebView is used for anything else.
         if (incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             try {
                 val p = ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE)
-                WebViewCompat.setProfile(web, INCOGNITO_PROFILE)
+                WebViewCompat.setProfile(w, INCOGNITO_PROFILE)
                 profile = p
             } catch (_: Exception) {
                 profile = null
             }
         }
+        mobileUa = w.settings.userAgentString
+        configure(w)
+        if (desktop) w.settings.userAgentString = DESKTOP_UA
+        restoreUrl?.let { restoreUrl = null; w.loadUrl(it) }
+        return w
     }
 
-    /** True when this tab's cookies and site data really are separate from normal tabs. */
-    val isolated: Boolean get() = profile != null
-
-    private val mobileUa: String = web.settings.userAgentString
-
-    val isStart: Boolean get() = url.isEmpty() || url == "about:blank"
-
-    init { configure() }
+    /** Fills in a tab from the last session without building a page. It loads when first shown. */
+    fun restore(address: String, pageTitle: String) {
+        url = address
+        if (pageTitle.isNotBlank()) title = pageTitle
+        pageHost = try { Uri.parse(address).host } catch (_: Exception) { null }
+        if (address.startsWith("http")) restoreUrl = address
+    }
 
     private fun cookies(): CookieManager = profile?.cookieManager ?: CookieManager.getInstance()
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configure() {
+    private fun configure(web: WebView) {
         web.settings.apply {
             javaScriptEnabled = true
             javaScriptCanOpenWindowsAutomatically = false // no pop-ups without a tap
+            setSupportMultipleWindows(true)
+            setGeolocationEnabled(true) // the page still has to ask, and the person still has to say yes
+            textZoom = Settings.textZoom
             domStorageEnabled = true
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -155,6 +211,7 @@ class BrowserTab(
         }
         applyPrivacy()
         applyDark()
+        setUpVault(web)
         // YouTube ads: strip them from the video data before the page reads it (new tabs, when blocking is on).
         if (Settings.adBlock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, YoutubeAds.SCRIPT, YoutubeAds.origins)
@@ -179,6 +236,27 @@ class BrowserTab(
         }
         // Scrolling can reveal videos that load later, so look again (at most every 1.5 s).
         web.setOnScrollChangeListener { _, _, _, _, _ -> scanSoon(0) }
+
+        web.setOnLongClickListener {
+            val type = web.hitTestResult.type
+            if (type == WebView.HitTestResult.SRC_ANCHOR_TYPE || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                type == WebView.HitTestResult.IMAGE_TYPE
+            ) {
+                val extra = web.hitTestResult.extra
+                val reply = object : Handler(Looper.getMainLooper()) {
+                    override fun handleMessage(msg: Message) {
+                        val link = msg.data.getString("url")?.takeIf { it.startsWith("http", true) }
+                        val image = (msg.data.getString("src") ?: if (type != WebView.HitTestResult.SRC_ANCHOR_TYPE) extra else null)
+                            ?.takeIf { it.startsWith("http", true) }
+                        if (link != null || image != null) host.showLinkMenu(this@BrowserTab, link, image)
+                    }
+                }
+                web.requestFocusNodeHref(reply.obtainMessage())
+                true
+            } else {
+                false
+            }
+        }
 
         web.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             findIndex = activeMatchOrdinal
@@ -231,6 +309,7 @@ class BrowserTab(
                 blocked = 0
                 applyDesktopViewport(view)
                 videos.clear(); seen.clear()
+                fillOffer = null
                 sync(u)
             }
 
@@ -238,13 +317,32 @@ class BrowserTab(
                 AdBlocker.cosmeticScript(pageHost)?.let { view.evaluateJavascript(it, null) }
             }
 
-            // https upgrade failed: the site has no https, so go back to what the user asked for.
+            // https upgrade failed (the site has no https): go back to what the person asked for.
+            // Any other failure of the main page gets a plain-language page with a "Try again" button.
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame && upgradedTo != null && request.url.toString() == upgradedTo) {
+                if (!request.isForMainFrame) return
+                if (upgradedTo != null && request.url.toString() == upgradedTo) {
                     val original = upgradedFrom
                     upgradedTo = null
-                    if (original != null) view.loadUrl(original)
+                    if (original != null) { view.loadUrl(original); return }
                 }
+                if (error.errorCode == WebViewClient.ERROR_UNKNOWN) return // cancelled: a download or a blocked link
+                val failing = request.url.toString()
+                view.loadDataWithBaseURL(failing, ErrorPage.unreachable(ctx, failing, error.errorCode), "text/html", "utf-8", failing)
+            }
+
+            // A certificate that can't be trusted could mean someone is pretending to be the site.
+            // There is no "continue anyway": the page is stopped and Comet explains why.
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                handler.cancel()
+                val isMain = error.url == view.url || error.url == this@BrowserTab.url
+                if (!isMain) return
+                val h = try { Uri.parse(error.url).host } catch (_: Exception) { null } ?: "this site"
+                view.loadDataWithBaseURL(error.url, ErrorPage.unsafe(h), "text/html", "utf-8", error.url)
+            }
+
+            override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, hostName: String, realm: String?) {
+                host.askSignIn(handler, hostName, realm ?: "")
             }
 
             override fun onPageFinished(view: WebView, u: String?) {
@@ -253,9 +351,11 @@ class BrowserTab(
                 applyDesktopViewport(view)
                 scanSoon(500); scanSoon(3000); scanSoon(8000)
                 // Incognito tabs leave no history behind.
-                if (!incognito && !isStart && url.startsWith("http")) {
-                    Library.addHistory(view.title ?: "", url)
+                val shown = view.title ?: ""
+                if (!incognito && !isStart && url.startsWith("http") && shown != ErrorPage.TITLE && shown != ErrorPage.TITLE_UNSAFE) {
+                    Library.addHistory(shown, url)
                 }
+                if (pendingLogin != null) checkLoginSoon(300)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, u: String?, isReload: Boolean) { sync(u) }
@@ -267,6 +367,26 @@ class BrowserTab(
             override fun onReceivedTitle(view: WebView, t: String?) {
                 if (t != null && t.isNotBlank() && !t.startsWith("about:")) title = t
             }
+
+            // Camera, microphone and location: the site asks, the person decides, Comet remembers.
+            override fun onPermissionRequest(request: PermissionRequest) { host.askPermission(this@BrowserTab, request) }
+            override fun onPermissionRequestCanceled(request: PermissionRequest) { host.cancelPermission(request) }
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                host.askLocation(this@BrowserTab, origin, callback)
+            }
+            override fun onGeolocationPermissionsHidePrompt() { host.cancelLocation() }
+
+            // A link that opens in a new window becomes a new tab. Pages can't open one without a tap.
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                if (!isUserGesture) return false
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                val t = host.newTab(null, incognito, background = false)
+                transport.webView = t.web
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView) { host.closeTab(host.tabs.indexOf(this@BrowserTab)) }
 
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                 host.showCustomView(view, callback)
@@ -287,7 +407,7 @@ class BrowserTab(
     fun headersFor(target: String, ua: String? = null): Map<String, String> {
         val cookie = cookies().getCookie(target)
         return buildMap {
-            put("User-Agent", ua?.takeIf { it.isNotEmpty() } ?: web.settings.userAgentString)
+            put("User-Agent", ua?.takeIf { it.isNotEmpty() } ?: _web?.settings?.userAgentString ?: DESKTOP_UA)
             if (!cookie.isNullOrEmpty()) put("Cookie", cookie)
             if (url.startsWith("http")) put("Referer", url)
         }
@@ -333,7 +453,8 @@ class BrowserTab(
             val now = System.currentTimeMillis()
             if (now - lastScan < 1500 || isStart) return@postDelayed
             lastScan = now
-            web.evaluateJavascript(VideoSniffer.SCAN_JS) { raw ->
+            val w = _web ?: return@postDelayed
+            w.evaluateJavascript(VideoSniffer.SCAN_JS) { raw ->
                 val json = try { org.json.JSONTokener(raw).nextValue() as? String } catch (_: Exception) { null }
                 VideoSniffer.parse(json).forEach { if (VideoSniffer.isHls(it)) addHls(it) else addVideo(it) }
             }
@@ -346,20 +467,27 @@ class BrowserTab(
         url = u ?: ""
         pageHost = try { Uri.parse(url).host } catch (_: Exception) { null }
         if (isStart) title = if (incognito) "Incognito tab" else "New tab"
-        canGoBack = web.canGoBack()
-        canGoForward = web.canGoForward()
+        _web?.let { canGoBack = it.canGoBack(); canGoForward = it.canGoForward() }
+        host.sessionChanged()
     }
 
-    fun load(input: String) { web.loadUrl(Omnibox.resolve(input)) }
+    fun load(input: String) {
+        restoreUrl = null
+        web.loadUrl(Omnibox.resolve(input))
+    }
 
     /** The home screen is drawn natively, so a start tab is just a blank page underneath it. */
     fun showStart() {
-        web.loadUrl("about:blank")
+        restoreUrl = null
+        savePrompt = null; fillOffer = null
+        if (_web != null) web.loadUrl("about:blank") else { url = ""; title = if (incognito) "Incognito tab" else "New tab" }
     }
 
     /** Reads the visible text of the page (first 12,000 characters) for Comet AI. */
     fun readPage(done: (String) -> Unit) {
-        web.evaluateJavascript(
+        val w = _web
+        if (w == null) { done(""); return }
+        w.evaluateJavascript(
             "(function(){try{return (document.body&&document.body.innerText||'').slice(0,12000);}catch(e){return '';}})()"
         ) { raw ->
             val text = try {
@@ -379,22 +507,40 @@ class BrowserTab(
 
     /** Makes pages dark when the setting is on (needs a recent WebView; silently skipped otherwise). */
     fun applyDark() {
+        val w = _web ?: return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(web.settings, Settings.darkPages)
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, Settings.darkPages)
         }
     }
 
-    fun applyPrivacy() { cookies().setAcceptThirdPartyCookies(web, !Settings.blockThirdParty) }
+    fun applyPrivacy() { _web?.let { cookies().setAcceptThirdPartyCookies(it, !Settings.blockThirdParty) } }
 
-    fun reloadOrStop() { if (progress < 100) web.stopLoading() else web.reload() }
+    fun applyTextSize() { _web?.settings?.textZoom = Settings.textZoom }
+
+    fun reloadOrStop() {
+        val w = _web ?: return
+        if (progress < 100) w.stopLoading() else w.reload()
+    }
+
+    /** Opens Android's print sheet, which can also save the page as a PDF. */
+    fun print() {
+        val w = _web ?: return
+        try {
+            val name = title.ifBlank { "Page" }
+            ctx.getSystemService(PrintManager::class.java)
+                .print(name, w.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
+        } catch (_: Exception) {
+        }
+    }
 
     fun useDesktopSite(on: Boolean) {
         desktop = on
-        web.settings.userAgentString = if (on) DESKTOP_UA else mobileUa
-        web.settings.useWideViewPort = true
-        web.settings.loadWithOverviewMode = true
+        val w = _web ?: return
+        w.settings.userAgentString = if (on) DESKTOP_UA else mobileUa
+        w.settings.useWideViewPort = true
+        w.settings.loadWithOverviewMode = true
         // Load the address again instead of reloading, so a cached phone version isn't reused.
-        if (!isStart && url.startsWith("http")) web.loadUrl(url)
+        if (!isStart && url.startsWith("http")) w.loadUrl(url)
     }
 
     /** Makes a page lay out at desktop width, the way Chrome's "Desktop site" does. */
@@ -411,21 +557,133 @@ class BrowserTab(
     // ---- find in page ----
 
     fun find(query: String) {
-        if (query.isEmpty()) endFind() else web.findAllAsync(query)
+        if (query.isEmpty()) endFind() else _web?.findAllAsync(query)
     }
 
-    fun findNext(forward: Boolean) { web.findNext(forward) }
+    fun findNext(forward: Boolean) { _web?.findNext(forward) }
 
     fun endFind() {
-        web.clearMatches()
+        _web?.clearMatches()
         findIndex = 0
         findCount = 0
     }
 
-    fun destroy() {
+    // ---- saved sign-ins ----------------------------------------------------------------------
+
+    private fun setUpVault(w: WebView) {
+        if (incognito) return // nothing is remembered in a private tab
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try {
+                WebViewCompat.addWebMessageListener(w, VaultScript.BRIDGE, setOf("*")) { _, message, origin, isMainFrame, _ ->
+                    if (isMainFrame) onVaultMessage(message.data, origin)
+                }
+            } catch (_: Exception) {
+                return
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                try { WebViewCompat.addDocumentStartJavaScript(w, VaultScript.JS, setOf("*")) } catch (_: Exception) { }
+            }
+        }
+    }
+
+    /** Messages from the page's own sign-in form. The site name comes from the browser, never from the page. */
+    private fun onVaultMessage(raw: String?, from: Uri) {
+        if (raw == null || raw.length > 4000 || !Settings.savePasswords) return
+        val site = Vault.originOf(from.toString()) ?: return
+        val o = try { JSONObject(raw) } catch (_: Exception) { return }
+        when (o.optString("t")) {
+            "form" -> {
+                val saved = Vault.forOrigin(site)
+                fillOffer = if (saved.isEmpty()) null else FillOffer(site, saved)
+            }
+            "submit" -> {
+                val pass = o.optString("p").take(300)
+                if (pass.isEmpty() || Vault.isNever(site)) return
+                pendingLogin = PendingLogin(site, o.optString("u").take(300), pass, System.currentTimeMillis())
+                checkLoginSoon(2500)
+            }
+        }
+    }
+
+    private val checkLogin = Runnable { checkLoginNow() }
+
+    private fun checkLoginSoon(delayMs: Long) {
+        main.removeCallbacks(checkLogin)
+        main.postDelayed(checkLogin, delayMs)
+    }
+
+    /** Offers to save once the sign-in form is gone, which is how you can tell the sign-in worked. */
+    private fun checkLoginNow() {
+        val pl = pendingLogin ?: return
+        val w = _web ?: return
+        w.evaluateJavascript(
+            "(function(){var a=document.querySelectorAll('input[type=password]');for(var i=0;i<a.length;i++){var r=a[i].getBoundingClientRect();if(r.width>0&&r.height>0)return 1}return 0})()"
+        ) { r ->
+            if (pendingLogin !== pl) return@evaluateJavascript
+            if (r?.trim() == "0") {
+                pendingLogin = null
+                val status = Vault.compare(pl.origin, pl.user, pl.pass)
+                if (status != Vault.Status.SAME) savePrompt = SavePrompt(pl.origin, pl.user, pl.pass, status == Vault.Status.UPDATE)
+            } else if (System.currentTimeMillis() - pl.time > 60_000) {
+                pendingLogin = null // the form is still there a minute later: the sign-in didn't work
+            } else {
+                checkLoginSoon(3000)
+            }
+        }
+    }
+
+    fun saveLogin() {
+        val p = savePrompt ?: return
+        Vault.save(p.origin, p.user, p.pass)
+        savePrompt = null
+    }
+
+    fun neverSaveFor() {
+        val p = savePrompt ?: return
+        Vault.never(p.origin)
+        savePrompt = null
+    }
+
+    /** Puts a saved sign-in into the form, but only on the site it was saved for. */
+    fun fill(login: Vault.Login) {
+        val w = _web ?: return
+        if (Vault.originOf(url) != login.origin) return
+        val pass = Vault.password(login) ?: return
+        w.evaluateJavascript(
+            "window.__cometFill&&window.__cometFill(" + JSONObject.quote(login.user) + "," + JSONObject.quote(pass) + ")",
+            null,
+        )
+        fillOffer = null
+    }
+
+    // ---- memory ----------------------------------------------------------------------------
+
+    /** Frees this tab's page. It stays in the tab list and loads again the next time it is shown. */
+    fun unload() {
+        val w = _web ?: return
+        main.removeCallbacks(checkLogin)
         scanHandler.removeCallbacksAndMessages(null)
-        web.stopLoading()
-        (web.parent as? ViewGroup)?.removeView(web)
-        web.destroy()
+        restoreUrl = if (url.startsWith("http")) url else null
+        w.stopLoading()
+        (w.parent as? ViewGroup)?.removeView(w)
+        w.destroy()
+        _web = null
+        hasWeb = false
+        canGoBack = false
+        canGoForward = false
+        progress = 100
+        videos.clear(); seen.clear()
+    }
+
+    fun destroy() {
+        main.removeCallbacks(checkLogin)
+        scanHandler.removeCallbacksAndMessages(null)
+        pendingLogin = null
+        val w = _web ?: return
+        w.stopLoading()
+        (w.parent as? ViewGroup)?.removeView(w)
+        w.destroy()
+        _web = null
+        hasWeb = false
     }
 }
