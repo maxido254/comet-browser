@@ -523,6 +523,19 @@ class BrowserTab(
     }
 
     /** Opens Android's print sheet, which can also save the page as a PDF. */
+    /** Opens the page through Google Translate, into the phone's language. */
+    fun translate() {
+        if (!url.startsWith("http")) return
+        val locale = java.util.Locale.getDefault()
+        val code = if (locale.language == "zh") locale.toLanguageTag() else locale.language
+        load("https://translate.google.com/translate?sl=auto&tl=" + code + "&u=" + android.net.Uri.encode(url))
+    }
+
+    /** Shows only the article. Running it again reloads the normal page. */
+    fun readerMode() {
+        _web?.evaluateJavascript(READER_JS, null)
+    }
+
     fun print() {
         val w = _web ?: return
         try {
@@ -687,3 +700,23 @@ class BrowserTab(
         hasWeb = false
     }
 }
+
+private const val READER_JS = """(function(){
+  if (document.getElementById('comet-reader')) { location.reload(); return; }
+  var root = document.querySelector('article') || document.querySelector('[itemprop=articleBody]') || document.querySelector('main') || document.body;
+  var box = document.createElement('div'); box.id = 'comet-reader';
+  box.style.cssText = 'max-width:42em;margin:0 auto;padding:20px;font:19px/1.65 serif;color:#222;background:#faf8f3';
+  var h = document.createElement('h1'); h.textContent = document.title; box.appendChild(h);
+  root.querySelectorAll('h2,h3,p,pre,blockquote,ul,ol,figure,img').forEach(function(n){
+    if (n.closest('nav,aside,footer,form')) return;
+    var up = n.parentElement.closest('p,pre,blockquote,ul,ol,figure');
+    if (up && root.contains(up)) return;
+    var c = n.cloneNode(true);
+    [c].concat(Array.from(c.querySelectorAll('*'))).forEach(function(e){ e.removeAttribute('style'); e.removeAttribute('class'); });
+    if (c.tagName === 'IMG') c.style.maxWidth = '100%';
+    c.querySelectorAll('img').forEach(function(i){ i.style.maxWidth = '100%'; });
+    box.appendChild(c);
+  });
+  document.head.querySelectorAll('style,link[rel=stylesheet]').forEach(function(s){ s.remove(); });
+  document.body.replaceChildren(box); document.body.style.cssText = 'margin:0;background:#faf8f3'; scrollTo(0,0);
+})();"""

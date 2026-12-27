@@ -259,6 +259,8 @@ class MenuActions(
     val torrents: () -> Unit,
     val history: () -> Unit,
     val find: () -> Unit,
+    val reader: () -> Unit,
+    val translate: () -> Unit,
     val shortcut: () -> Unit,
     val desktop: () -> Unit,
     val adBlock: () -> Unit,
@@ -333,6 +335,8 @@ fun MenuSheet(visible: Boolean, s: MenuState, a: MenuActions, onDismiss: () -> U
                     MenuRow(Ic.DOWNLOAD, "Torrents") { act(a.torrents) }
                     MenuRow(Ic.CLOCK, "History") { act(a.history) }
                     MenuRow(Ic.SEARCH, "Find in page", null, enabled = !s.isStart) { act(a.find) }
+                    MenuRow(Ic.INFO, "Reader mode", null, enabled = !s.isStart) { act(a.reader) }
+                    MenuRow(Ic.SEARCH, "Translate page", null, enabled = !s.isStart) { act(a.translate) }
                     MenuRow(
                         if (s.shortcut) Ic.CLOSE else Ic.PLUS,
                         if (s.shortcut) "Remove from shortcuts" else "Add to shortcuts",

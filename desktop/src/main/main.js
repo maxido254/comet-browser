@@ -497,13 +497,17 @@ function contextMenu(ctx, tab, p) {
     tpl.push({ label: 'Open link in new tab', click: () => newTab(ctx, p.linkURL, false) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) },
       { label: 'Download link', click: () => w.downloadURL(p.linkURL) }, { type: 'separator' });
   }
-  if (p.mediaType === 'image' && p.srcURL) tpl.push({ label: 'Open image in new tab', click: () => newTab(ctx, p.srcURL, false) }, { label: 'Save image', click: () => w.downloadURL(p.srcURL) }, { type: 'separator' });
+  if (p.mediaType === 'image' && p.srcURL) tpl.push({ label: 'Open image in new tab', click: () => newTab(ctx, p.srcURL, false) }, { label: 'Save image', click: () => w.downloadURL(p.srcURL) }, { label: 'Copy image', click: () => w.copyImageAt(p.x, p.y) }, { type: 'separator' });
   if (p.mediaType === 'video' && p.srcURL && /^https?:/.test(p.srcURL)) tpl.push({ label: 'Download video', click: () => w.downloadURL(p.srcURL) }, { type: 'separator' });
   if (p.selectionText) tpl.push({ role: 'copy' }, { label: `Search for “${p.selectionText.slice(0, 24)}”`, click: () => newTab(ctx, p.selectionText, false) }, { type: 'separator' });
   if (p.isEditable) tpl.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' });
   tpl.push({ label: 'Back', enabled: w.navigationHistory.canGoBack(), click: () => w.navigationHistory.goBack() },
     { label: 'Forward', enabled: w.navigationHistory.canGoForward(), click: () => w.navigationHistory.goForward() },
     { label: 'Reload', click: () => w.reload() }, { type: 'separator' },
+    { label: 'Save page', enabled: /^https?:/.test(w.getURL()), click: () => w.downloadURL(w.getURL()) },
+    { label: 'Print…', click: () => w.print() },
+    { label: 'Translate page', enabled: /^https?:/.test(w.getURL()), click: () => { const l = app.getLocale(); newTab(ctx, 'https://translate.google.com/translate?sl=auto&tl=' + encodeURIComponent(l.startsWith('zh') ? l : l.split('-')[0]) + '&u=' + encodeURIComponent(w.getURL())); } },
+    { label: 'Select all', click: () => w.selectAll() }, { type: 'separator' },
     { label: 'Inspect', click: () => w.inspectElement(p.x, p.y) });
   Menu.buildFromTemplate(tpl).popup({ window: ctx.win });
 }

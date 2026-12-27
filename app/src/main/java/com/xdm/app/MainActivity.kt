@@ -364,6 +364,8 @@ private fun BrowserPage(
         torrents = onTorrents,
         history = { onLibrary(1) },
         find = { onFinding(true) },
+        reader = { tab.readerMode() },
+        translate = { tab.translate() },
         shortcut = { Library.toggleShortcut(shortcutTitle(), tab.url) },
         desktop = { tab.useDesktopSite(!tab.desktop) },
         adBlock = {
